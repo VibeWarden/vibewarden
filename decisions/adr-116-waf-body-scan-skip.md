@@ -208,9 +208,11 @@ touched.
   `SkipPaths []WAFEngineHandlerBodyScanPathConfig \`json:"skip_paths"\``
   (`Path string \`json:"path"\``, `MediaTypes []string \`json:"media_types"\``).
 - `Provision` copies them into `middleware.WAFConfig`. `Provision` does **not** fail on an
-  invalid pattern: the runtime loader is deliberately lenient (ADR-065) and `vibew validate`
-  is the strict gate, so a typo must not stop the sidecar from booting — it must fail
-  *closed* instead (see Error cases).
+  invalid pattern, but that path is unreachable from `vibewarden.yaml`: `config.Load` runs
+  `Config.Validate`, so `vibewarden serve` refuses to start on a bad pattern (`dev`,
+  `bundle` and `generate` do the same via `loadAndResolve`). The non-failing `Provision`
+  matters only for handler JSON handed to Caddy directly — `vibew eject` output, a
+  hand-edited Caddy config — where it must fail *closed* instead (see Error cases).
 
 ### Application service
 
@@ -351,7 +353,7 @@ stays a minimal enable), `internal/domain/waf/builtin.go` (no rule changes),
 
 | Case | Handling |
 |---|---|
-| Invalid media-type pattern (`applicationzip`, `/zip`, `zip/`) | `NewBodyScanPolicy` error → `vibew validate`/`bundle` FAIL naming `waf.body_scan.skip_media_types[i]`; at runtime `slog.Error` + zero policy (full scanning) |
+| Invalid media-type pattern (`applicationzip`, `/zip`, `zip/`) | `NewBodyScanPolicy` error → `vibew validate`/`bundle` FAIL naming `waf.body_scan.skip_media_types[i]`; `vibewarden serve` also refuses to start, since `config.Load` runs `Config.Validate`. The `slog.Error` + zero policy (full scanning) fallback in `WAFMiddleware` is reachable only from handler JSON given to Caddy directly (`vibew eject` output, hand-edited config) |
 | `*` or `*/*` as a media-type pattern | Rejected by validation; message points at `waf.enabled: false` / `exempt_paths` as the intended tool |
 | Empty `skip_paths[i].path` | Validation error `waf.body_scan.skip_paths[i].path is required` |
 | Invalid path glob (`[`) | `path.Match` error surfaced as a validation error |

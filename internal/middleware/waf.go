@@ -87,9 +87,13 @@ func WAFMiddleware(
 	}
 
 	// Compile the body-scan exclusion policy once. On error, fail closed:
-	// the zero policy skips nothing, so every body is scanned. The runtime
-	// loader is deliberately lenient (ADR-065); vibew validate is the strict
-	// gate that rejects a bad pattern before it ever reaches here.
+	// the zero policy skips nothing, so every body is scanned. A bad pattern
+	// written in vibewarden.yaml never reaches here -- config.Load runs
+	// Config.Validate, so vibew serve refuses to start (as do dev, bundle and
+	// generate via loadAndResolve). This fallback therefore only covers
+	// handler JSON supplied to Caddy directly: vibew eject output, or a
+	// hand-edited Caddy config, neither of which goes through config
+	// validation.
 	bodyScan, err := waf.NewBodyScanPolicy(cfg.BodyScanSkipMediaTypes, cfg.BodyScanSkipPaths)
 	if err != nil {
 		logger.Error("waf middleware: invalid body_scan configuration, scanning every request body",

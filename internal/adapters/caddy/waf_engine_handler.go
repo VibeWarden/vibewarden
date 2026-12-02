@@ -120,10 +120,12 @@ func (h *WAFEngineHandler) Provision(_ gocaddy.Context) error {
 		mode = middleware.WAFModeDetect
 	}
 
-	// Provision deliberately does not fail on an invalid body_scan pattern:
-	// the runtime loader is lenient (ADR-065) and vibew validate is the strict
-	// gate, so a typo must not stop the sidecar from booting. WAFMiddleware
-	// fails closed by scanning every body instead.
+	// Provision deliberately does not fail on an invalid body_scan pattern.
+	// A pattern that came from vibewarden.yaml is already rejected before this
+	// point, because config.Load runs Config.Validate, so this only applies to
+	// handler JSON fed to Caddy directly (vibew eject output, a hand-edited
+	// Caddy config). There, WAFMiddleware fails closed by scanning every body
+	// rather than taking the route down.
 	cfg := middleware.WAFConfig{
 		Mode:                   mode,
 		EnabledCategories:      buildEnabledCategories(h.Config.Rules),

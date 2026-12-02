@@ -496,8 +496,12 @@ inspect individual multipart parts.
 indistinguishable from turning body scanning off, which is what
 `waf.enabled: false` or `waf.exempt_paths` is for. An invalid pattern, an empty
 `path` or an invalid glob also fails validation rather than silently doing
-nothing. At runtime an invalid policy fails closed: the sidecar logs an error
-and scans every body.
+nothing. `vibew serve` validates the config before it starts (as do `vibew dev`,
+`vibew bundle` and `vibew generate`), so an invalid pattern in `vibewarden.yaml`
+stops the sidecar rather than being ignored. The runtime fail-closed fallback —
+log an error and scan every body — applies only to Caddy handler JSON supplied
+directly, such as hand-edited `vibew eject` output, which bypasses config
+validation.
 
 **Accepted trade-off.** Once a media type is exempted, a client can declare it
 and put a text payload in the body to avoid body inspection. Query parameters
