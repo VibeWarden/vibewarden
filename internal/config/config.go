@@ -144,6 +144,15 @@ type Config struct {
 	// This field is not loaded from YAML.
 	ProjectRoot string `mapstructure:"-"`
 
+	// SourceFile is the absolute path of the config file the values were read
+	// from, as resolved by viper (empty when no config file was found and the
+	// config came entirely from defaults and environment variables). Set by
+	// loadInternal alongside ProjectRoot. Used by WarnUnknownKeys to scan the
+	// file the running sidecar actually loaded. This field is not loaded from
+	// YAML, and the json/yaml "-" tags keep this loader artifact out of any
+	// serialised config output (Redact, the bundle marshal fallback).
+	SourceFile string `mapstructure:"-" json:"-" yaml:"-"`
+
 	// SidecarImage is the Docker image reference for the VibeWarden sidecar
 	// rendered into docker-compose.yml templates. Set programmatically via
 	// SidecarImageRef(version) after config load — not loaded from YAML.

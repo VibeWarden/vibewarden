@@ -60,6 +60,11 @@ func runServe(ctx context.Context, opts serveOptions, extraPlugins ...plugins.Pl
 	// Migrate legacy metrics: config to telemetry: if needed.
 	config.MigrateLegacyMetrics(cfg, logger)
 
+	// The runtime loader is lenient about unknown keys for forward-compat
+	// (ADR-065), so warn about any key that does not map to the schema — a
+	// typo must never silently disable a protection (#1515).
+	config.WarnUnknownKeys(cfg, logger)
+
 	logger.Info("VibeWarden starting",
 		slog.String("version", opts.version),
 		slog.String("listen", fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)),

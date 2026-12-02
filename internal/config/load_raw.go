@@ -72,6 +72,7 @@ func loadInternal(configPath string, validate bool) (*Config, error) {
 	if used := v.ConfigFileUsed(); used != "" {
 		if abs, err := filepath.Abs(used); err == nil {
 			cfg.ProjectRoot = filepath.Dir(abs)
+			cfg.SourceFile = abs
 		}
 	}
 
