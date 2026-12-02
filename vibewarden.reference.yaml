@@ -1640,6 +1640,11 @@ health:
 # When a change is detected, VibeWarden re-reads and validates the config.
 # If the new config is invalid, the reload is rejected and the current config
 # remains active (a structured error event is emitted).
+#
+# Applies to both single-site and multi-site serve. Replacing the file counts
+# as a change, not just editing it in place, so editors that save atomically
+# and tools like `vibew add` trigger a reload too. `vibew serve` logs the file
+# it is watching at startup.
 watch:
   # Enable config file watching. Default: true
   enabled: true
