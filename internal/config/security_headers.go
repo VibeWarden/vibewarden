@@ -1,6 +1,9 @@
 package config
 
-import "github.com/vibewarden/vibewarden/internal/domain/csp"
+import (
+	"github.com/vibewarden/vibewarden/internal/domain/csp"
+	"github.com/vibewarden/vibewarden/internal/domain/waf"
+)
 
 // SecurityHeadersConfig holds security header settings.
 type SecurityHeadersConfig struct {
@@ -155,6 +158,11 @@ type WAFConfig struct {
 	// ContentTypeValidation configures the Content-Type validation middleware.
 	ContentTypeValidation ContentTypeValidationConfig `mapstructure:"content_type_validation"`
 
+	// BodyScan configures opt-in, body-only scan exclusions. Unlike
+	// ExemptPaths (a full-request bypass), these exclusions skip only body
+	// inspection — query parameters and headers are still scanned.
+	BodyScan WAFBodyScanConfig `mapstructure:"body_scan"`
+
 	// AcknowledgeLogMode, when true, suppresses the vibew validate FAIL that
 	// fires when WAF is enabled with mode: log in a production config. Use this
 	// escape hatch when log mode is intentional for a production rollout. The
@@ -176,6 +184,53 @@ type WAFRulesConfig struct {
 
 	// CommandInjection toggles command injection detection rules (default: true).
 	CommandInjection bool `mapstructure:"command_injection"`
+}
+
+// WAFBodyScanConfig holds the opt-in, body-only WAF scan exclusions.
+// The zero value scans every request body — the default behaviour.
+type WAFBodyScanConfig struct {
+	// SkipMediaTypes lists media-type patterns whose request body is never
+	// scanned, on any path. A pattern is an exact "type/subtype" or a subtype
+	// wildcard "type/*"; "*" and "*/*" are rejected. Recommended values for
+	// binary upload endpoints: application/zip, application/octet-stream.
+	// Default: [] (every body is scanned).
+	SkipMediaTypes []string `mapstructure:"skip_media_types"`
+
+	// SkipPaths lists per-path body-scan exclusions. Default: [].
+	SkipPaths []WAFBodyScanPathConfig `mapstructure:"skip_paths"`
+}
+
+// WAFBodyScanPathConfig is one per-path body-scan exclusion.
+type WAFBodyScanPathConfig struct {
+	// Path is a URL path glob (path.Match syntax, required). A "*" does not
+	// cross a "/": "/api/upload/*" matches "/api/upload/a" but not
+	// "/api/upload/a/b".
+	Path string `mapstructure:"path"`
+
+	// MediaTypes restricts the exclusion to these media-type patterns.
+	// Omitted or empty means any media type on this path.
+	MediaTypes []string `mapstructure:"media_types"`
+}
+
+// validateWAF validates WAF configuration and returns a slice of error strings.
+// It delegates body-scan validation to waf.NewBodyScanPolicy so that the config
+// layer and the request path share exactly one definition of a valid policy.
+func validateWAF(c *Config) []string {
+	var errs []string
+
+	pathRules := make([]waf.BodyScanPathRule, 0, len(c.WAF.BodyScan.SkipPaths))
+	for _, rule := range c.WAF.BodyScan.SkipPaths {
+		pathRules = append(pathRules, waf.BodyScanPathRule{
+			Path:       rule.Path,
+			MediaTypes: rule.MediaTypes,
+		})
+	}
+
+	if _, err := waf.NewBodyScanPolicy(c.WAF.BodyScan.SkipMediaTypes, pathRules); err != nil {
+		errs = append(errs, "waf."+err.Error())
+	}
+
+	return errs
 }
 
 // ContentTypeValidationConfig holds settings for the Content-Type validation middleware.

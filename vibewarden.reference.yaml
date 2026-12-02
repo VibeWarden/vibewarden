@@ -965,6 +965,41 @@ waf:
     # Detect shell command-injection metacharacters.
     command_injection: true
 
+  # Body-only scan exclusions. Opt-in: both lists default to [] and every
+  # request body is scanned.
+  #
+  # Raw binary bytes (zip archives, images, arbitrary octet streams) routinely
+  # contain byte sequences that match the command-injection patterns, so block
+  # mode 403s legitimate uploads. body_scan skips *body* inspection only —
+  # query parameters and the Cookie / Referer / User-Agent headers are still
+  # scanned on every request, for every enabled rule category. That makes it
+  # strictly narrower than exempt_paths, which bypasses the whole request.
+  #
+  # Trade-off: a client can declare an exempted Content-Type and put a text
+  # payload in the body to avoid body inspection. Scope the exclusion with
+  # skip_paths to confine that to your upload endpoints.
+  body_scan:
+    # Request bodies with these media types are never scanned, on any path.
+    # A pattern is an exact "type/subtype" or a subtype wildcard "type/*".
+    # "*" and "*/*" are rejected by vibew validate — use waf.enabled: false
+    # or waf.exempt_paths if you really want to turn scanning off.
+    # Recommended values for binary upload endpoints (not enabled by default):
+    #   - application/zip
+    #   - application/octet-stream
+    skip_media_types: []
+
+    # Narrower form: skip body scanning only on these paths.
+    # path uses stdlib path.Match glob syntax. A "*" does not cross a "/":
+    # "/api/upload/*" matches "/api/upload/avatar" but not "/api/upload/a/b".
+    # media_types omitted or empty means "any media type on this path" — the
+    # way to cover a multipart/form-data upload endpoint, since the WAF does
+    # not inspect individual multipart parts.
+    skip_paths: []
+    #   - path: "/api/upload"
+    #     media_types:
+    #       - multipart/form-data
+    #   - path: "/api/files/*"
+
 # Security headers added to every response the sidecar serves, not just proxied
 # app responses: the built-in login UI, the admin API and the Kratos
 # self-service surface carry the same set.

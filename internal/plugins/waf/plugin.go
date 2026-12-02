@@ -197,6 +197,47 @@ type engineHandlerConfig struct {
 
 	// ExemptPaths is the list of exempt URL path glob patterns.
 	ExemptPaths []string `json:"exempt_paths"`
+
+	// BodyScan carries the body-only scan exclusions.
+	BodyScan engineHandlerBodyScanConfig `json:"body_scan"`
+}
+
+// engineHandlerBodyScanConfig mirrors the body_scan object of the
+// vibewarden_waf_engine handler JSON.
+type engineHandlerBodyScanConfig struct {
+	SkipMediaTypes []string                          `json:"skip_media_types"`
+	SkipPaths      []engineHandlerBodyScanPathConfig `json:"skip_paths"`
+}
+
+// engineHandlerBodyScanPathConfig mirrors one body_scan.skip_paths entry of the
+// vibewarden_waf_engine handler JSON.
+type engineHandlerBodyScanPathConfig struct {
+	Path       string   `json:"path"`
+	MediaTypes []string `json:"media_types"`
+}
+
+// buildBodyScanHandlerConfig converts the plugin-level body-scan config into
+// its handler JSON shape. Empty lists are emitted as [] rather than null so the
+// handler JSON has a stable shape whether or not the feature is configured.
+func buildBodyScanHandlerConfig(cfg BodyScanConfig) engineHandlerBodyScanConfig {
+	out := engineHandlerBodyScanConfig{
+		SkipMediaTypes: cfg.SkipMediaTypes,
+		SkipPaths:      make([]engineHandlerBodyScanPathConfig, 0, len(cfg.SkipPaths)),
+	}
+	if out.SkipMediaTypes == nil {
+		out.SkipMediaTypes = []string{}
+	}
+	for _, rule := range cfg.SkipPaths {
+		mediaTypes := rule.MediaTypes
+		if mediaTypes == nil {
+			mediaTypes = []string{}
+		}
+		out.SkipPaths = append(out.SkipPaths, engineHandlerBodyScanPathConfig{
+			Path:       rule.Path,
+			MediaTypes: mediaTypes,
+		})
+	}
+	return out
 }
 
 // buildEngineHandlerJSON serialises cfg into the Caddy handler JSON map
@@ -210,6 +251,7 @@ func buildEngineHandlerJSON(cfg WAFEngineConfig) (map[string]any, error) {
 	hcfg := engineHandlerConfig{
 		Mode:        mode,
 		ExemptPaths: cfg.ExemptPaths,
+		BodyScan:    buildBodyScanHandlerConfig(cfg.BodyScan),
 	}
 	hcfg.Rules.SQLInjection = cfg.Rules.SQLInjection
 	hcfg.Rules.XSS = cfg.Rules.XSS

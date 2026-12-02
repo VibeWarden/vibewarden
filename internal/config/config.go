@@ -303,6 +303,7 @@ func (c *Config) Validate() error {
 	errs = append(errs, validateTelemetry(c)...)
 	errs = append(errs, validateUpstream(c)...)
 	errs = append(errs, validateCORS(c)...)
+	errs = append(errs, validateWAF(c)...)
 	errs = append(errs, validateObservability(c)...)
 	errs = append(errs, validateDatabase(c)...)
 	if c.Egress.Enabled {
@@ -501,6 +502,8 @@ func setDefaults(v *viper.Viper) {
 	v.SetDefault("waf.rules.path_traversal", true)
 	v.SetDefault("waf.rules.command_injection", true)
 	v.SetDefault("waf.acknowledge_log_mode", false)
+	v.SetDefault("waf.body_scan.skip_media_types", []string{})
+	v.SetDefault("waf.body_scan.skip_paths", []WAFBodyScanPathConfig{})
 	v.SetDefault("egress.enabled", false)
 	v.SetDefault("egress.listen", "127.0.0.1:8081")
 	v.SetDefault("egress.default_policy", "deny")

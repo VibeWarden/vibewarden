@@ -1602,8 +1602,48 @@
           "items": { "type": "string" },
           "description": "List of URL path glob patterns that bypass WAF scanning."
         },
+        "body_scan": {
+          "$ref": "#/$defs/WAFBodyScanConfig"
+        },
         "content_type_validation": {
           "$ref": "#/$defs/ContentTypeValidationConfig"
+        }
+      }
+    },
+    "WAFBodyScanConfig": {
+      "type": "object",
+      "description": "Opt-in, body-only WAF scan exclusions. Query parameters and the Cookie, Referer and User-Agent headers are always scanned, so these exclusions are strictly narrower than waf.exempt_paths.",
+      "additionalProperties": false,
+      "properties": {
+        "skip_media_types": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[^*/][^/]*/([^/]+)$" },
+          "description": "Media-type patterns whose request body is never scanned, on any path. An exact 'type/subtype' or a subtype wildcard 'type/*'; '*' and '*/*' are rejected. Default: [].",
+          "default": []
+        },
+        "skip_paths": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/WAFBodyScanPathConfig" },
+          "description": "Per-path body-scan exclusions. Default: [].",
+          "default": []
+        }
+      }
+    },
+    "WAFBodyScanPathConfig": {
+      "type": "object",
+      "description": "One per-path body-scan exclusion.",
+      "additionalProperties": false,
+      "required": ["path"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "URL path glob in Go path.Match syntax. A '*' does not cross a '/'."
+        },
+        "media_types": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^[^*/][^/]*/([^/]+)$" },
+          "description": "Limit this exclusion to these media-type patterns. Omitted or empty means any media type on this path."
         }
       }
     },

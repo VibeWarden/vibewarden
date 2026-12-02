@@ -54,6 +54,31 @@ type WAFEngineConfig struct {
 	// ExemptPaths is a list of URL path glob patterns (path.Match syntax) that
 	// bypass WAF scanning. The /_vibewarden/* prefix is always exempt.
 	ExemptPaths []string
+
+	// BodyScan configures body-only scan exclusions. The zero value scans
+	// every request body.
+	BodyScan BodyScanConfig
+}
+
+// BodyScanConfig holds the opt-in, body-only WAF scan exclusions.
+// Query parameters and headers are always scanned regardless of this config.
+type BodyScanConfig struct {
+	// SkipMediaTypes lists media-type patterns ("application/zip", "image/*")
+	// whose request body is never scanned, on any path. Default: empty.
+	SkipMediaTypes []string
+
+	// SkipPaths lists per-path body-scan exclusions. Default: empty.
+	SkipPaths []BodyScanPathConfig
+}
+
+// BodyScanPathConfig is one per-path body-scan exclusion.
+type BodyScanPathConfig struct {
+	// Path is a URL path glob in path.Match syntax (required).
+	Path string
+
+	// MediaTypes restricts the exclusion to these media-type patterns.
+	// Empty means any media type on this path.
+	MediaTypes []string
 }
 
 // Config holds all settings for the WAF plugin.

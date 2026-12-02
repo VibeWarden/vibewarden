@@ -498,3 +498,216 @@ func TestWAFMiddleware_OtherBodyError_FailsOpen(t *testing.T) {
 		t.Errorf("status = %d, want 200 (fail open)", rec.Code)
 	}
 }
+
+// ---------------------------------------------------------------------------
+// body_scan — body-only scan exclusions (#1520)
+// ---------------------------------------------------------------------------
+
+// TestWAFMiddleware_BodyScan_SkipAndRegressionGuard is the pair of behavioural
+// tests mandated for #1520: in block mode a binary upload whose bytes happen to
+// match cmdi-backtick reaches the upstream unchanged when body_scan exempts its
+// media type, and the identical request without body_scan is still blocked.
+func TestWAFMiddleware_BodyScan_SkipAndRegressionGuard(t *testing.T) {
+	// Raw bytes that fire the cmdi-backtick rule when scanned as a body.
+	payload := "PK\x03\x04binary`whoami`more\x00\xff bytes"
+
+	tests := []struct {
+		name          string
+		cfg           WAFConfig
+		contentType   string
+		path          string
+		wantStatus    int
+		wantUpstream  bool
+		wantDetection bool
+	}{
+		{
+			name: "body_scan skips the exempt media type",
+			cfg: WAFConfig{
+				Mode:                   WAFModeBlock,
+				BodyScanSkipMediaTypes: []string{"application/zip", "application/octet-stream"},
+			},
+			contentType:  "application/zip",
+			path:         "/api/upload",
+			wantStatus:   http.StatusOK,
+			wantUpstream: true,
+		},
+		{
+			name: "body_scan skips the exempt path for any media type",
+			cfg: WAFConfig{
+				Mode:              WAFModeBlock,
+				BodyScanSkipPaths: []waf.BodyScanPathRule{{Path: "/api/upload"}},
+			},
+			contentType:  "multipart/form-data; boundary=----abc",
+			path:         "/api/upload",
+			wantStatus:   http.StatusOK,
+			wantUpstream: true,
+		},
+		{
+			name: "regression guard: identical request without body_scan is blocked",
+			cfg: WAFConfig{
+				Mode: WAFModeBlock,
+			},
+			contentType:   "application/zip",
+			path:          "/api/upload",
+			wantStatus:    http.StatusForbidden,
+			wantUpstream:  false,
+			wantDetection: true,
+		},
+		{
+			name: "non-exempt media type on an exempt-media-type config is blocked",
+			cfg: WAFConfig{
+				Mode:                   WAFModeBlock,
+				BodyScanSkipMediaTypes: []string{"application/zip"},
+			},
+			contentType:   "application/json",
+			path:          "/api/upload",
+			wantStatus:    http.StatusForbidden,
+			wantUpstream:  false,
+			wantDetection: true,
+		},
+		{
+			name: "non-exempt path on a skip_paths config is blocked",
+			cfg: WAFConfig{
+				Mode:              WAFModeBlock,
+				BodyScanSkipPaths: []waf.BodyScanPathRule{{Path: "/api/upload"}},
+			},
+			contentType:   "application/zip",
+			path:          "/api/other",
+			wantStatus:    http.StatusForbidden,
+			wantUpstream:  false,
+			wantDetection: true,
+		},
+		{
+			name: "invalid pattern falls back to full scanning (fail closed)",
+			cfg: WAFConfig{
+				Mode:                   WAFModeBlock,
+				BodyScanSkipMediaTypes: []string{"*/*"},
+			},
+			contentType:   "application/zip",
+			path:          "/api/upload",
+			wantStatus:    http.StatusForbidden,
+			wantUpstream:  false,
+			wantDetection: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			mc := &fakeWAFCollector{}
+			al := &fakeWAFAuditLogger{}
+
+			var upstreamReached bool
+			var upstreamBody []byte
+			mw := WAFMiddleware(defaultRuleSet(t), tt.cfg, newTestLogger(), mc, al)
+			h := mw(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstreamReached = true
+				b, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Errorf("upstream reading body: %v", err)
+				}
+				upstreamBody = b
+				w.WriteHeader(http.StatusOK)
+			}))
+
+			req := httptest.NewRequest(http.MethodPost, tt.path, strings.NewReader(payload))
+			req.Header.Set("Content-Type", tt.contentType)
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+
+			if rr.Code != tt.wantStatus {
+				t.Errorf("status = %d, want %d (body %q)", rr.Code, tt.wantStatus, rr.Body.String())
+			}
+			if upstreamReached != tt.wantUpstream {
+				t.Errorf("upstream reached = %v, want %v", upstreamReached, tt.wantUpstream)
+			}
+			if tt.wantUpstream && string(upstreamBody) != payload {
+				t.Errorf("upstream read %q, want the exact original bytes %q", string(upstreamBody), payload)
+			}
+			if gotDetection := len(mc.detections) > 0; gotDetection != tt.wantDetection {
+				t.Errorf("detections = %d, want any = %v", len(mc.detections), tt.wantDetection)
+			}
+			if !tt.wantDetection && len(al.events) != 0 {
+				t.Errorf("expected no audit event for a skipped body, got %d", len(al.events))
+			}
+			if tt.wantDetection && !al.hasEventType(audit.EventTypeWAFBlocked) {
+				t.Error("expected a waf blocked audit event")
+			}
+		})
+	}
+}
+
+// TestWAFMiddleware_BodyScan_IsBodyOnly proves the exclusion is body-only: an
+// attack in a query parameter or header on a path whose body is skipped is
+// still detected and blocked.
+func TestWAFMiddleware_BodyScan_IsBodyOnly(t *testing.T) {
+	cfg := WAFConfig{
+		Mode:                   WAFModeBlock,
+		BodyScanSkipMediaTypes: []string{"application/zip"},
+		BodyScanSkipPaths:      []waf.BodyScanPathRule{{Path: "/api/upload"}},
+	}
+
+	tests := []struct {
+		name   string
+		target string
+		header map[string]string
+	}{
+		{
+			name:   "attack in query param",
+			target: "/api/upload?q=1+UNION+SELECT+1,2,3",
+		},
+		{
+			name:   "attack in Referer header",
+			target: "/api/upload",
+			header: map[string]string{"Referer": "<script>alert(1)</script>"},
+		},
+		{
+			name:   "attack in User-Agent header",
+			target: "/api/upload",
+			header: map[string]string{"User-Agent": "`whoami`"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := buildWAFHandler(t, cfg, &fakeWAFCollector{}, &fakeWAFAuditLogger{})
+			req := httptest.NewRequest(http.MethodPost, tt.target, strings.NewReader("harmless"))
+			req.Header.Set("Content-Type", "application/zip")
+			for k, v := range tt.header {
+				req.Header.Set(k, v)
+			}
+			rr := httptest.NewRecorder()
+			h.ServeHTTP(rr, req)
+
+			if rr.Code != http.StatusForbidden {
+				t.Errorf("status = %d, want 403 — body_scan must not exempt query params or headers", rr.Code)
+			}
+		})
+	}
+}
+
+// TestWAFMiddleware_BodyScan_DetectModeNoEvent verifies that a skipped body
+// produces no detection event in detect mode either.
+func TestWAFMiddleware_BodyScan_DetectModeNoEvent(t *testing.T) {
+	mc := &fakeWAFCollector{}
+	al := &fakeWAFAuditLogger{}
+	cfg := WAFConfig{
+		Mode:                   WAFModeDetect,
+		BodyScanSkipMediaTypes: []string{"application/octet-stream"},
+	}
+	h := buildWAFHandler(t, cfg, mc, al)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/upload", strings.NewReader("`whoami`"))
+	req.Header.Set("Content-Type", "application/octet-stream")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+
+	if rr.Code != http.StatusOK {
+		t.Errorf("status = %d, want 200", rr.Code)
+	}
+	if len(mc.detections) != 0 {
+		t.Errorf("expected 0 detections for a skipped body, got %d", len(mc.detections))
+	}
+	if len(al.events) != 0 {
+		t.Errorf("expected 0 audit events for a skipped body, got %d", len(al.events))
+	}
+}

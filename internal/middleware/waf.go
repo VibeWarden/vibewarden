@@ -37,6 +37,15 @@ type WAFConfig struct {
 	// ExemptPaths is the list of URL path glob patterns that bypass WAF scanning.
 	// The /_vibewarden/* prefix is always exempt.
 	ExemptPaths []string
+
+	// BodyScanSkipMediaTypes lists media-type patterns ("application/zip",
+	// "image/*") whose request body is never scanned, on any path. Empty means
+	// every body is scanned. Query parameters and headers are always scanned.
+	BodyScanSkipMediaTypes []string
+
+	// BodyScanSkipPaths lists per-path body-scan exclusions. An entry with no
+	// MediaTypes skips the body for any media type on its path.
+	BodyScanSkipPaths []waf.BodyScanPathRule
 }
 
 // WAFMiddleware returns an HTTP middleware that scans every incoming request
@@ -77,6 +86,28 @@ func WAFMiddleware(
 		matcher, _ = NewExemptPathMatcher(nil) //nolint:errcheck // nil patterns are always valid
 	}
 
+	// Compile the body-scan exclusion policy once. On error, fail closed:
+	// the zero policy skips nothing, so every body is scanned. A bad pattern
+	// written in vibewarden.yaml never reaches here -- config.Load runs
+	// Config.Validate, so vibew serve refuses to start (as do dev, bundle and
+	// generate via loadAndResolve). This fallback therefore only covers
+	// handler JSON supplied to Caddy directly: vibew eject output, or a
+	// hand-edited Caddy config, neither of which goes through config
+	// validation.
+	bodyScan, err := waf.NewBodyScanPolicy(cfg.BodyScanSkipMediaTypes, cfg.BodyScanSkipPaths)
+	if err != nil {
+		logger.Error("waf middleware: invalid body_scan configuration, scanning every request body",
+			slog.String("error", err.Error()),
+		)
+		bodyScan = waf.BodyScanPolicy{}
+	}
+	for _, mt := range bodyScan.AdvisoryMediaTypes() {
+		logger.Warn("waf middleware: body scanning disabled for a text-bearing media type",
+			slog.String("media_type", mt),
+			slog.String("impact", "injection payloads in bodies of this media type will not be detected"),
+		)
+	}
+
 	modeStr := string(mode)
 
 	// Extract the EventLogDropCounter from mc if it satisfies the interface.
@@ -95,7 +126,17 @@ func WAFMiddleware(
 				return
 			}
 
-			detections, err := rs.ScanRequest(r)
+			// Body-only exclusion: the request is still scanned, but the
+			// body is left untouched when the policy matches.
+			skipBody := !bodyScan.IsZero() && bodyScan.SkipBody(r.URL.Path, r.Header.Get("Content-Type"))
+			if skipBody {
+				logger.Debug("waf: body scan skipped",
+					slog.String("path", r.URL.Path),
+					slog.String("content_type", r.Header.Get("Content-Type")),
+				)
+			}
+
+			detections, err := rs.ScanRequestWithOptions(r, waf.ScanOptions{SkipBody: skipBody})
 			if err != nil {
 				if isReadTimeout(err) {
 					// The server's read deadline fired while the body was still
