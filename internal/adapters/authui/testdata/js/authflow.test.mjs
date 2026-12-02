@@ -297,3 +297,108 @@ test('settings: a policy error is rendered and not retried', async () => {
   assert.equal(kratos.posts.length, 1);
   assert.match(errorText(page), /too similar/);
 });
+
+// ---------------------------------------------------------------------------
+// Already-logged-in sessions (#1549)
+//
+// Kratos refuses to mint a login or registration flow for a browser that
+// already holds a session: 400 session_already_available, a body with no `ui`
+// section and no ?flow= redirect. The pages used to treat that as a failed
+// init and show "Could not start login session. Please try again." — an error
+// no amount of retrying could clear, for a user who was in fact logged in.
+// ---------------------------------------------------------------------------
+
+const sessionPages = [
+  {
+    name: 'login',
+    html: loginHTML,
+    kind: 'login',
+    form: 'login-form',
+    input: credentials,
+    initError: /Could not start login session/,
+  },
+  {
+    name: 'registration',
+    html: registrationHTML,
+    kind: 'registration',
+    form: 'reg-form',
+    input: registrationInput,
+    initError: /Could not start registration session/,
+  },
+];
+
+for (const page of sessionPages) {
+  test(page.name + ': an existing session continues to return_to instead of erroring', async () => {
+    const kratos = fakeKratos(page.kind);
+    kratos.sessionActive = true;
+
+    const loaded = await loadPage(page.html, {
+      url: 'https://app.test/_vibewarden/' + page.kind,
+      fetch: kratos.fetch,
+    });
+
+    assert.deepEqual(loaded.navigations, ['/'], 'the user is sent on, not shown an error');
+    assert.equal(errorText(loaded), '', 'session_already_available is not a failure');
+    assert.equal(kratos.inits, 1, 'no retry storm against the init endpoint');
+  });
+
+  test(page.name + ': an existing session honours an explicit return_to', async () => {
+    const kratos = fakeKratos(page.kind);
+    kratos.sessionActive = true;
+
+    const loaded = await loadPage(page.html, {
+      url: 'https://app.test/_vibewarden/' + page.kind + '?return_to=%2Fdashboard',
+      fetch: kratos.fetch,
+    });
+
+    assert.deepEqual(loaded.navigations, ['/dashboard']);
+    assert.equal(errorText(loaded), '');
+  });
+
+  test(page.name + ': an existing session never follows an off-origin return_to', async () => {
+    const kratos = fakeKratos(page.kind);
+    kratos.sessionActive = true;
+
+    const loaded = await loadPage(page.html, {
+      url: 'https://app.test/_vibewarden/' + page.kind + '?return_to=https%3A%2F%2Fevil.test%2Fx',
+      fetch: kratos.fetch,
+    });
+
+    assert.deepEqual(loaded.navigations, ['/'], 'an unsafe return_to falls back to "/"');
+  });
+
+  test(page.name + ': a session appearing mid-page makes the submit continue, not fail', async () => {
+    const kratos = fakeKratos(page.kind);
+    const loaded = await loadPage(page.html, {
+      url: 'https://app.test/_vibewarden/' + page.kind,
+      fetch: kratos.fetch,
+    });
+    assert.equal(errorText(loaded), '');
+
+    // The user signs in through another tab while this page sits open.
+    kratos.sessionActive = true;
+    await loaded.submit(page.form, page.input);
+
+    assert.equal(kratos.posts.length, 1, 'session_already_available is not a stale flow to retry');
+    assert.deepEqual(loaded.navigations, ['/']);
+    assert.equal(errorText(loaded), '');
+  });
+
+  test(page.name + ': a genuine init failure still shows the banner', async () => {
+    const kratos = fakeKratos(page.kind);
+    const brokenFetch = async (url, opts) => {
+      if (url.includes('/' + page.kind + '/browser')) {
+        return jsonResponse(500, { error: { id: 'internal_server_error', message: 'boom' } });
+      }
+      return kratos.fetch(url, opts);
+    };
+
+    const loaded = await loadPage(page.html, {
+      url: 'https://app.test/_vibewarden/' + page.kind,
+      fetch: brokenFetch,
+    });
+
+    assert.match(errorText(loaded), page.initError);
+    assert.equal(loaded.navigations.length, 0, 'a broken init must not navigate anywhere');
+  });
+}
