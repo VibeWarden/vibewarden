@@ -535,6 +535,81 @@ colons, or misaligned indentation.
 
 ---
 
+### Binary or file upload returns 403 `waf_blocked`
+
+**Symptom**
+
+Uploading a zip, image or any other binary body is rejected with `403`, and the
+sidecar log names a rule that should not apply to binary data:
+
+```json
+{"time":"2026-12-02T10:41:18.902Z","level":"WARN","msg":"waf: request blocked","rule":"cmdi-backtick","category":"cmd_injection","severity":"high","location":"body","location_key":"body","path":"/api/upload","method":"POST"}
+```
+
+**Cause**
+
+The WAF scans the first 8 KB of every request body against every enabled rule
+category, regardless of `Content-Type`. Raw binary bytes routinely contain
+sequences that match the command-injection patterns (a pair of backticks is
+enough), so `waf.mode: block` rejects legitimate uploads. This is a false
+positive, not an attack.
+
+**Fix**
+
+Opt in to `waf.body_scan`, which skips **body** inspection for the media types
+or paths you name. Query parameters and the `Cookie`, `Referer` and
+`User-Agent` headers are still scanned, so the rest of the request keeps full
+WAF coverage.
+
+For a raw binary `POST` body, exempt the media type:
+
+```yaml
+waf:
+  enabled: true
+  mode: block
+  body_scan:
+    skip_media_types:
+      - application/zip
+      - application/octet-stream
+```
+
+For a `multipart/form-data` upload endpoint, exempt the path and omit
+`media_types` — the WAF does not inspect individual multipart parts, so the
+exclusion is per path, not per part:
+
+```yaml
+waf:
+  body_scan:
+    skip_paths:
+      - path: "/api/upload"
+```
+
+Then re-validate and restart:
+
+```bash
+vibew validate
+vibew bundle
+```
+
+Notes:
+
+- These lists are empty by default. Nothing changes until you add entries, so an
+  upgrade never silently narrows your coverage.
+- The `path` field is a [`path.Match`](https://pkg.go.dev/path#Match) glob and a
+  `*` does not cross a `/`: `/api/upload/*` matches `/api/upload/avatar` but not
+  `/api/upload/a/b`.
+- `*` and `*/*` are rejected by `vibew validate`. If you really want to turn
+  scanning off for a route, use `waf.exempt_paths` (a whole-request bypass) or
+  `waf.enabled: false`.
+- Exempting a text-bearing media type (`application/json`,
+  `application/x-www-form-urlencoded`, `multipart/form-data`, any `text/…`) logs
+  a warning at startup. It is a legitimate choice for an upload endpoint, but it
+  is worth being deliberate about.
+- `waf.body_scan` is not a substitute for scanning the upload itself. Validate
+  and, where appropriate, virus-scan uploaded files in your application.
+
+---
+
 ### Unknown configuration key(s)
 
 **Symptom**

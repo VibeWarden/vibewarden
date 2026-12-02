@@ -9,6 +9,7 @@ import (
 	inputvalidationplugin "github.com/vibewarden/vibewarden/internal/plugins/inputvalidation"
 	secretsplugin "github.com/vibewarden/vibewarden/internal/plugins/secrets"
 	tlsplugin "github.com/vibewarden/vibewarden/internal/plugins/tls"
+	wafplugin "github.com/vibewarden/vibewarden/internal/plugins/waf"
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
 
@@ -165,6 +166,20 @@ func buildInputValidationPlugin(cfg *config.Config, logger *slog.Logger) *inputv
 	}
 
 	return inputvalidationplugin.New(pluginCfg, logger)
+}
+
+// buildWAFBodyScanConfig converts the config-layer body-scan block into the
+// WAF plugin's config type. Semantic validation lives in config.validateWAF;
+// invalid values reach the runtime as a fail-closed zero policy.
+func buildWAFBodyScanConfig(bs config.WAFBodyScanConfig) wafplugin.BodyScanConfig {
+	out := wafplugin.BodyScanConfig{SkipMediaTypes: bs.SkipMediaTypes}
+	for _, rule := range bs.SkipPaths {
+		out.SkipPaths = append(out.SkipPaths, wafplugin.BodyScanPathConfig{
+			Path:       rule.Path,
+			MediaTypes: rule.MediaTypes,
+		})
+	}
+	return out
 }
 
 // buildEgressPlugin constructs the egress proxy plugin from config, parsing

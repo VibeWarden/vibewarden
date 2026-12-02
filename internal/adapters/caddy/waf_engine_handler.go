@@ -33,6 +33,28 @@ type WAFEngineHandlerRulesConfig struct {
 	CmdInjection bool `json:"cmd_injection"`
 }
 
+// WAFEngineHandlerBodyScanPathConfig is one per-path body-scan exclusion in
+// WAFEngineHandlerBodyScanConfig.
+type WAFEngineHandlerBodyScanPathConfig struct {
+	// Path is a URL path glob (path.Match syntax).
+	Path string `json:"path"`
+
+	// MediaTypes restricts the exclusion to these media-type patterns.
+	// Empty means any media type on this path.
+	MediaTypes []string `json:"media_types"`
+}
+
+// WAFEngineHandlerBodyScanConfig is the JSON-serialisable body-scan exclusion
+// policy embedded in WAFEngineHandlerConfig. The zero value skips nothing.
+type WAFEngineHandlerBodyScanConfig struct {
+	// SkipMediaTypes lists media-type patterns whose request body is never
+	// scanned, on any path.
+	SkipMediaTypes []string `json:"skip_media_types"`
+
+	// SkipPaths lists per-path body-scan exclusions.
+	SkipPaths []WAFEngineHandlerBodyScanPathConfig `json:"skip_paths"`
+}
+
 // WAFEngineHandlerConfig is the JSON-serialisable configuration for the
 // WAFEngineHandler Caddy module. It is embedded in the Caddy JSON config under
 // the "config" key of the "vibewarden_waf_engine" handler entry.
@@ -45,6 +67,10 @@ type WAFEngineHandlerConfig struct {
 
 	// ExemptPaths is the list of URL path glob patterns that bypass scanning.
 	ExemptPaths []string `json:"exempt_paths"`
+
+	// BodyScan configures body-only scan exclusions. Omitting it scans every
+	// request body, which is the default behaviour.
+	BodyScan WAFEngineHandlerBodyScanConfig `json:"body_scan"`
 }
 
 // WAFEngineHandler is a Caddy HTTP middleware module that scans incoming HTTP
@@ -94,10 +120,16 @@ func (h *WAFEngineHandler) Provision(_ gocaddy.Context) error {
 		mode = middleware.WAFModeDetect
 	}
 
+	// Provision deliberately does not fail on an invalid body_scan pattern:
+	// the runtime loader is lenient (ADR-065) and vibew validate is the strict
+	// gate, so a typo must not stop the sidecar from booting. WAFMiddleware
+	// fails closed by scanning every body instead.
 	cfg := middleware.WAFConfig{
-		Mode:              mode,
-		EnabledCategories: buildEnabledCategories(h.Config.Rules),
-		ExemptPaths:       h.Config.ExemptPaths,
+		Mode:                   mode,
+		EnabledCategories:      buildEnabledCategories(h.Config.Rules),
+		ExemptPaths:            h.Config.ExemptPaths,
+		BodyScanSkipMediaTypes: h.Config.BodyScan.SkipMediaTypes,
+		BodyScanSkipPaths:      buildBodyScanPathRules(h.Config.BodyScan.SkipPaths),
 	}
 
 	// The Caddy handler has no access to the metrics collector or audit logger
@@ -146,6 +178,23 @@ func buildEnabledRules(cfg WAFEngineHandlerRulesConfig) ([]domainwaf.Rule, error
 		return all, nil
 	}
 	return selected, nil
+}
+
+// buildBodyScanPathRules converts the handler JSON per-path exclusions into the
+// domain input type consumed by middleware.WAFConfig. Returns nil for an empty
+// input so the middleware sees the zero policy.
+func buildBodyScanPathRules(in []WAFEngineHandlerBodyScanPathConfig) []domainwaf.BodyScanPathRule {
+	if len(in) == 0 {
+		return nil
+	}
+	out := make([]domainwaf.BodyScanPathRule, 0, len(in))
+	for _, rule := range in {
+		out = append(out, domainwaf.BodyScanPathRule{
+			Path:       rule.Path,
+			MediaTypes: rule.MediaTypes,
+		})
+	}
+	return out
 }
 
 // buildEnabledCategories converts the per-category config booleans into the

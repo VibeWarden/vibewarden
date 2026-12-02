@@ -270,6 +270,161 @@ func TestScanRequest_BodyRestored(t *testing.T) {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// ScanRequestWithOptions — body-only skip
+// ---------------------------------------------------------------------------
+
+// trackingBody records whether it was read or closed so tests can assert that
+// a skipped body is left completely untouched.
+type trackingBody struct {
+	r      *strings.Reader
+	reads  int
+	closes int
+}
+
+func (b *trackingBody) Read(p []byte) (int, error) {
+	b.reads++
+	return b.r.Read(p)
+}
+
+func (b *trackingBody) Close() error {
+	b.closes++
+	return nil
+}
+
+func TestScanRequestWithOptions_SkipBody(t *testing.T) {
+	rs := DefaultRuleSet()
+
+	// A payload that fires cmd_injection in the body, SQLi in a query param
+	// and XSS in a header, all on the same request.
+	bodyPayload := "binary-ish `whoami` bytes"
+
+	tests := []struct {
+		name          string
+		skipBody      bool
+		wantBodyHit   bool
+		wantQueryHit  bool
+		wantHeaderHit bool
+	}{
+		{name: "scan everything", skipBody: false, wantBodyHit: true, wantQueryHit: true, wantHeaderHit: true},
+		{name: "skip body only", skipBody: true, wantBodyHit: false, wantQueryHit: true, wantHeaderHit: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := &trackingBody{r: strings.NewReader(bodyPayload)}
+			req := &http.Request{
+				Method: http.MethodPost,
+				URL:    &url.URL{Path: "/api/upload", RawQuery: "id=1%27+OR+%271%27%3D%271"},
+				Header: http.Header{"Referer": []string{"<script>alert(1)</script>"}},
+				Body:   body,
+			}
+
+			detections, err := rs.ScanRequestWithOptions(req, ScanOptions{SkipBody: tt.skipBody})
+			if err != nil {
+				t.Fatalf("ScanRequestWithOptions() unexpected error: %v", err)
+			}
+
+			var gotBody, gotQuery, gotHeader bool
+			for _, d := range detections {
+				switch d.Location() {
+				case LocationBody:
+					gotBody = true
+				case LocationQueryParam:
+					gotQuery = true
+				case LocationHeader:
+					gotHeader = true
+				}
+			}
+			if gotBody != tt.wantBodyHit {
+				t.Errorf("body detection = %v, want %v", gotBody, tt.wantBodyHit)
+			}
+			if gotQuery != tt.wantQueryHit {
+				t.Errorf("query detection = %v, want %v", gotQuery, tt.wantQueryHit)
+			}
+			if gotHeader != tt.wantHeaderHit {
+				t.Errorf("header detection = %v, want %v", gotHeader, tt.wantHeaderHit)
+			}
+
+			if tt.skipBody {
+				// The body must not have been read, and must not have been
+				// re-wrapped — the original io.ReadCloser is still in place,
+				// so Close reaches the original.
+				if body.reads != 0 {
+					t.Errorf("skipped body was read %d time(s), want 0", body.reads)
+				}
+				if req.Body != body {
+					t.Error("skipped body was replaced; it must be left untouched")
+				}
+				if err := req.Body.Close(); err != nil {
+					t.Fatalf("closing body: %v", err)
+				}
+				if body.closes != 1 {
+					t.Errorf("Close reached the original body %d time(s), want 1", body.closes)
+				}
+			}
+		})
+	}
+}
+
+func TestScanRequestWithOptions_SkipBodyPreservesLargeBody(t *testing.T) {
+	rs := DefaultRuleSet()
+
+	// Larger than the 8 KB scan cap, so the MultiReader restore path would be
+	// exercised were the body not skipped.
+	original := strings.Repeat("a`whoami`b", 2000)
+	req := &http.Request{
+		Method: http.MethodPost,
+		URL:    &url.URL{Path: "/api/upload"},
+		Header: http.Header{},
+		Body:   io.NopCloser(strings.NewReader(original)),
+	}
+
+	detections, err := rs.ScanRequestWithOptions(req, ScanOptions{SkipBody: true})
+	if err != nil {
+		t.Fatalf("ScanRequestWithOptions() unexpected error: %v", err)
+	}
+	for _, d := range detections {
+		if d.Location() == LocationBody {
+			t.Fatalf("unexpected body detection with SkipBody: rule %q", d.Rule().Name())
+		}
+	}
+
+	got, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatalf("reading body after skip: %v", err)
+	}
+	if string(got) != original {
+		t.Errorf("body after skip is %d bytes, want the original %d bytes", len(got), len(original))
+	}
+}
+
+func TestScanRequestWithOptions_ZeroOptionsMatchesScanRequest(t *testing.T) {
+	rs := DefaultRuleSet()
+
+	newReq := func() *http.Request {
+		return &http.Request{
+			Method: http.MethodPost,
+			URL:    &url.URL{Path: "/x", RawQuery: "q=hello"},
+			Header: http.Header{},
+			Body:   io.NopCloser(strings.NewReader("`whoami`")),
+		}
+	}
+
+	viaScanRequest, err := rs.ScanRequest(newReq())
+	if err != nil {
+		t.Fatalf("ScanRequest() unexpected error: %v", err)
+	}
+	viaOptions, err := rs.ScanRequestWithOptions(newReq(), ScanOptions{})
+	if err != nil {
+		t.Fatalf("ScanRequestWithOptions() unexpected error: %v", err)
+	}
+	if len(viaScanRequest) != len(viaOptions) || len(viaOptions) == 0 {
+		t.Fatalf("ScanRequest returned %d detections, ScanRequestWithOptions(zero) returned %d",
+			len(viaScanRequest), len(viaOptions))
+	}
+}
+
 func TestScanRequest_NilBody(t *testing.T) {
 	rs := DefaultRuleSet()
 

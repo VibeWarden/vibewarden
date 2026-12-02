@@ -457,6 +457,55 @@ Set a rule to `false` to disable that check while keeping all others active.
 | `waf.rules.path_traversal` | bool | `true` | Detect directory traversal sequences (e.g. `../../etc/passwd`) |
 | `waf.rules.command_injection` | bool | `true` | Detect shell command-injection metacharacters |
 
+### `waf.body_scan`
+
+Body-only scan exclusions. Both lists default to `[]`, so every request body is
+scanned until you opt in.
+
+Raw binary bytes — zip archives, images, arbitrary octet streams — routinely
+contain byte sequences that match the command-injection patterns, so `mode:
+block` rejects legitimate uploads with `403`. `waf.body_scan` skips **body**
+inspection only: query parameters and the `Cookie`, `Referer` and `User-Agent`
+headers are still scanned on every request, for every enabled rule category.
+That makes it strictly narrower than `waf.exempt_paths`, which bypasses the
+whole request.
+
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `waf.body_scan.skip_media_types` | list | `[]` | Media-type patterns whose request body is never scanned, on any path. A pattern is an exact `type/subtype` or a subtype wildcard `type/*`. Recommended for binary upload endpoints: `application/zip`, `application/octet-stream` |
+| `waf.body_scan.skip_paths` | list | `[]` | Per-path body-scan exclusions |
+
+Each entry in `waf.body_scan.skip_paths`:
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `path` | string | Required. URL path glob in [`path.Match`](https://pkg.go.dev/path#Match) syntax. A `*` does not cross a `/`: `/api/upload/*` matches `/api/upload/avatar` but not `/api/upload/a/b` |
+| `media_types` | list | Limit this exclusion to these media-type patterns. Omit or leave empty for any media type on this path |
+
+The body is skipped when either the request's media type matches
+`skip_media_types`, or a `skip_paths` entry's glob matches the request path and
+that entry's `media_types` is empty or contains the request's media type.
+Parameters are stripped before comparison, so `application/zip; charset=utf-8`
+matches `application/zip`.
+
+`multipart/form-data` upload endpoints are covered at path granularity: add a
+`skip_paths` entry for the endpoint and omit `media_types`. VibeWarden does not
+inspect individual multipart parts.
+
+`*` and `*/*` are rejected by `vibew validate` and `vibew bundle` — they are
+indistinguishable from turning body scanning off, which is what
+`waf.enabled: false` or `waf.exempt_paths` is for. An invalid pattern, an empty
+`path` or an invalid glob also fails validation rather than silently doing
+nothing. At runtime an invalid policy fails closed: the sidecar logs an error
+and scans every body.
+
+**Accepted trade-off.** Once a media type is exempted, a client can declare it
+and put a text payload in the body to avoid body inspection. Query parameters
+and headers are still scanned, and `skip_paths` confines the exclusion to your
+upload endpoints. VibeWarden logs a warning at startup for every exempted
+text-bearing media type (`application/json`,
+`application/x-www-form-urlencoded`, `multipart/form-data`, any `text/…`).
+
 ### `waf.content_type_validation`
 
 | Field | Type | Default | Description |
@@ -473,6 +522,14 @@ waf:
     xss: true
     path_traversal: true
     command_injection: true
+  body_scan:
+    skip_media_types:
+      - application/zip
+      - application/octet-stream
+    skip_paths:
+      - path: "/api/upload"
+        media_types:
+          - multipart/form-data
   content_type_validation:
     enabled: true
     allowed:

@@ -77,6 +77,16 @@ var headersToInspect = []string{
 	"User-Agent",
 }
 
+// ScanOptions tunes which parts of a request ScanRequestWithOptions inspects.
+// The zero value inspects everything.
+type ScanOptions struct {
+	// SkipBody omits body inspection entirely. The request body is left
+	// completely untouched — it is not read, not buffered and not re-wrapped,
+	// so downstream handlers and the upstream receive the original
+	// io.ReadCloser. Query parameters and headers are still inspected.
+	SkipBody bool
+}
+
 // ScanRequest inspects the HTTP request and returns all WAF detections.
 // It checks:
 //   - All URL query parameters
@@ -84,8 +94,17 @@ var headersToInspect = []string{
 //   - The first 8 KB of the request body (body is replaced with a new reader
 //     after reading so downstream handlers are unaffected)
 //
-// ScanRequest returns a nil slice when no rules fire.
+// ScanRequest returns a nil slice when no rules fire. It is equivalent to
+// ScanRequestWithOptions(r, ScanOptions{}).
 func (rs RuleSet) ScanRequest(r *http.Request) ([]Detection, error) {
+	return rs.ScanRequestWithOptions(r, ScanOptions{})
+}
+
+// ScanRequestWithOptions is ScanRequest with explicit options.
+//
+// With opts.SkipBody set, the request body is not inspected and not touched;
+// everything else is inspected exactly as in ScanRequest.
+func (rs RuleSet) ScanRequestWithOptions(r *http.Request, opts ScanOptions) ([]Detection, error) {
 	var all []Detection
 
 	// --- query parameters ---
@@ -103,7 +122,10 @@ func (rs RuleSet) ScanRequest(r *http.Request) ([]Detection, error) {
 	}
 
 	// --- body (first 8 KB) ---
-	if r.Body != nil {
+	// On the skip path the body is deliberately left alone: reading or
+	// re-wrapping it would defeat the purpose and would change Close
+	// semantics for the body-size handler and the upstream.
+	if r.Body != nil && !opts.SkipBody {
 		chunk := make([]byte, maxBodyBytes)
 		n, err := io.ReadFull(r.Body, chunk)
 		// io.ReadFull returns io.ErrUnexpectedEOF when the body is shorter than

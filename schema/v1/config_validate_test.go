@@ -61,6 +61,22 @@ func TestConfigSchemaAcceptsValidDocuments(t *testing.T) {
 			json: `{}`,
 		},
 		{
+			name: "waf body_scan with media types and path rules",
+			json: `{
+				"waf": {
+					"enabled": true,
+					"mode": "block",
+					"body_scan": {
+						"skip_media_types": ["application/zip", "application/octet-stream", "image/*"],
+						"skip_paths": [
+							{"path": "/api/upload", "media_types": ["multipart/form-data"]},
+							{"path": "/api/files/*"}
+						]
+					}
+				}
+			}`,
+		},
+		{
 			name: "dev profile with server and upstream",
 			json: `{
 				"profile": "dev",
@@ -618,6 +634,26 @@ func TestConfigSchemaRejectsInvalidDocuments(t *testing.T) {
 		{
 			name: "unknown top-level property",
 			json: `{"unknown_field": "value"}`,
+		},
+		{
+			name: "waf body_scan wildcard-everything media type",
+			json: `{"waf": {"body_scan": {"skip_media_types": ["*/*"]}}}`,
+		},
+		{
+			name: "waf body_scan bare star media type",
+			json: `{"waf": {"body_scan": {"skip_media_types": ["*"]}}}`,
+		},
+		{
+			name: "waf body_scan path rule missing required path",
+			json: `{"waf": {"body_scan": {"skip_paths": [{"media_types": ["application/zip"]}]}}}`,
+		},
+		{
+			name: "waf body_scan path rule with empty path",
+			json: `{"waf": {"body_scan": {"skip_paths": [{"path": ""}]}}}`,
+		},
+		{
+			name: "waf body_scan unknown property",
+			json: `{"waf": {"body_scan": {"skip_bodies": true}}}`,
 		},
 		{
 			name: "invalid profile value",

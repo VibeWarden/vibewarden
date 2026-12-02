@@ -63,15 +63,18 @@ var Catalog = []PluginDescriptor{
 		Name:        "waf",
 		Description: "WAF: rule-based request scanning (SQLi, XSS, path traversal, command injection) and Content-Type validation",
 		ConfigSchema: map[string]string{
-			"enabled":                         "Enable the WAF rule engine (default: true)",
-			"mode":                            "Detection mode: \"detect\" (log only) or \"block\" (reject with 403) (default: \"detect\")",
-			"rules.sqli":                      "Enable SQL injection detection rules (default: true)",
-			"rules.xss":                       "Enable cross-site scripting detection rules (default: true)",
-			"rules.path_traversal":            "Enable path traversal detection rules (default: true)",
-			"rules.command_injection":         "Enable command injection detection rules (default: true)",
-			"exempt_paths":                    "URL path glob patterns that bypass WAF scanning (/_vibewarden/* is always exempt)",
-			"content_type_validation.enabled": "Enable Content-Type validation on POST, PUT, PATCH requests (default: false)",
-			"content_type_validation.allowed": "List of permitted media types (default: application/json, application/x-www-form-urlencoded, multipart/form-data)",
+			"enabled":                            "Enable the WAF rule engine (default: true)",
+			"mode":                               "Detection mode: \"detect\" (log only) or \"block\" (reject with 403) (default: \"detect\")",
+			"rules.sqli":                         "Enable SQL injection detection rules (default: true)",
+			"rules.xss":                          "Enable cross-site scripting detection rules (default: true)",
+			"rules.path_traversal":               "Enable path traversal detection rules (default: true)",
+			"rules.command_injection":            "Enable command injection detection rules (default: true)",
+			"exempt_paths":                       "URL path glob patterns that bypass WAF scanning (/_vibewarden/* is always exempt)",
+			"body_scan.skip_media_types":         "Media-type patterns (\"application/zip\", \"image/*\") whose request body is never scanned, on any path; query params and headers are still scanned (default: [])",
+			"body_scan.skip_paths[].path":        "URL path glob (path.Match syntax) whose request body is not scanned",
+			"body_scan.skip_paths[].media_types": "Media-type patterns this path exclusion is limited to; omit for any media type on this path",
+			"content_type_validation.enabled":    "Enable Content-Type validation on POST, PUT, PATCH requests (default: false)",
+			"content_type_validation.allowed":    "List of permitted media types (default: application/json, application/x-www-form-urlencoded, multipart/form-data)",
 		},
 		Example: `  waf:
     enabled: true
@@ -83,6 +86,13 @@ var Catalog = []PluginDescriptor{
       command_injection: true
     exempt_paths:
       - /api/webhooks/*
+    body_scan:
+      skip_media_types:
+        - "application/zip"
+        - "application/octet-stream"
+      skip_paths:
+        - path: /api/upload
+          media_types: ["multipart/form-data"]
     content_type_validation:
       enabled: true
       allowed:

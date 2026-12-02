@@ -108,6 +108,7 @@ the DEMOTE and TOMBSTONE buckets, not to the KEEP banner set above.
 | [113](adr-113-deliberate-major-version-pins-postgres-17-redis-7.md) | Deliberate major-version pins for two referenced service images — Postgres 17 and Redis 7 | #1495 | Rules that the approved-license list covers linked/redistributed code, not referenced service images; Redis pin is a holding measure owned by #1497 |
 | [114](adr-114-admin-token-lockout-per-client-ip.md) | Per-client-IP lockout for failed admin-token attempts — `authguard` domain state machine, in-memory guard, shared via `RuntimeServices` | #1478 | Adds the `audit.auth.lockout` event type; records why `schema/v1/event.json` is not touched (it does not cover the `audit.*` stream) |
 | [115](adr-115-credentials-generated-once-per-project.md) | Credentials are generated once per project and rotated only on request — `--rotate-credentials` opt-in; `vibew down -v` deletes `.credentials` and `.env` | — | Supersedes ADR-009 requirement 2 only (requirements 1, 3, 4, 5 stand) |
+| [116](adr-116-waf-body-scan-skip.md) | `waf.body_scan` — opt-in, body-only WAF scan exclusion by media type and by path | — | Resolves the four PM open questions on #1520 in Context; `exempt_paths` semantics and all detection rules unchanged |
 | [497](adr-497-graceful-shutdown-connection-draining.md) | Graceful Shutdown / Connection Draining | — | Removed 2026-05-04 — see tombstone (anomalous number, paste of issue #497) |
 
 ## Numbering

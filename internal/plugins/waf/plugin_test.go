@@ -254,6 +254,111 @@ func TestPlugin_ContributeCaddyHandlers_ConfigContainsAllowedTypes(t *testing.T)
 }
 
 // ---------------------------------------------------------------------------
+// body_scan in the engine handler JSON (#1520)
+// ---------------------------------------------------------------------------
+
+// engineBodyScanJSON unmarshals the body_scan object out of the
+// vibewarden_waf_engine handler JSON produced by ContributeCaddyHandlers.
+type engineBodyScanJSON struct {
+	Mode     string `json:"mode"`
+	BodyScan struct {
+		SkipMediaTypes []string `json:"skip_media_types"`
+		SkipPaths      []struct {
+			Path       string   `json:"path"`
+			MediaTypes []string `json:"media_types"`
+		} `json:"skip_paths"`
+	} `json:"body_scan"`
+}
+
+func engineHandlerJSON(t *testing.T, cfg waf.Config) engineBodyScanJSON {
+	t.Helper()
+	p := newPlugin(cfg)
+	handlers := p.ContributeCaddyHandlers()
+	if len(handlers) != 1 {
+		t.Fatalf("expected 1 handler, got %d", len(handlers))
+	}
+	if handlers[0].Handler["handler"] != "vibewarden_waf_engine" {
+		t.Fatalf("handler = %v, want vibewarden_waf_engine", handlers[0].Handler["handler"])
+	}
+	rawCfg, ok := handlers[0].Handler["config"].(json.RawMessage)
+	if !ok {
+		t.Fatalf("expected json.RawMessage under \"config\", got %T", handlers[0].Handler["config"])
+	}
+	var out engineBodyScanJSON
+	if err := json.Unmarshal(rawCfg, &out); err != nil {
+		t.Fatalf("json.Unmarshal config: %v", err)
+	}
+	return out
+}
+
+func TestBuildEngineHandlerJSON_BodyScanAbsent_EmitsEmptyLists(t *testing.T) {
+	got := engineHandlerJSON(t, waf.Config{
+		Engine: waf.WAFEngineConfig{Enabled: true, Mode: waf.ModeBlock},
+	})
+
+	if got.BodyScan.SkipMediaTypes == nil {
+		t.Error("skip_media_types decoded to nil; want an empty list, not a null-shaped surprise")
+	}
+	if len(got.BodyScan.SkipMediaTypes) != 0 {
+		t.Errorf("skip_media_types = %v, want empty", got.BodyScan.SkipMediaTypes)
+	}
+	if got.BodyScan.SkipPaths == nil {
+		t.Error("skip_paths decoded to nil; want an empty list")
+	}
+	if len(got.BodyScan.SkipPaths) != 0 {
+		t.Errorf("skip_paths = %v, want empty", got.BodyScan.SkipPaths)
+	}
+}
+
+func TestBuildEngineHandlerJSON_BodyScanRoundTrips(t *testing.T) {
+	got := engineHandlerJSON(t, waf.Config{
+		Engine: waf.WAFEngineConfig{
+			Enabled: true,
+			Mode:    waf.ModeBlock,
+			BodyScan: waf.BodyScanConfig{
+				SkipMediaTypes: []string{"application/zip", "application/octet-stream"},
+				SkipPaths: []waf.BodyScanPathConfig{
+					{Path: "/api/upload", MediaTypes: []string{"multipart/form-data"}},
+					{Path: "/api/files/*"},
+				},
+			},
+		},
+	})
+
+	wantTypes := []string{"application/zip", "application/octet-stream"}
+	if len(got.BodyScan.SkipMediaTypes) != len(wantTypes) {
+		t.Fatalf("skip_media_types = %v, want %v", got.BodyScan.SkipMediaTypes, wantTypes)
+	}
+	for i, want := range wantTypes {
+		if got.BodyScan.SkipMediaTypes[i] != want {
+			t.Errorf("skip_media_types[%d] = %q, want %q", i, got.BodyScan.SkipMediaTypes[i], want)
+		}
+	}
+
+	if len(got.BodyScan.SkipPaths) != 2 {
+		t.Fatalf("skip_paths len = %d, want 2", len(got.BodyScan.SkipPaths))
+	}
+	if got.BodyScan.SkipPaths[0].Path != "/api/upload" {
+		t.Errorf("skip_paths[0].path = %q, want /api/upload", got.BodyScan.SkipPaths[0].Path)
+	}
+	if len(got.BodyScan.SkipPaths[0].MediaTypes) != 1 ||
+		got.BodyScan.SkipPaths[0].MediaTypes[0] != "multipart/form-data" {
+		t.Errorf("skip_paths[0].media_types = %v, want [multipart/form-data]",
+			got.BodyScan.SkipPaths[0].MediaTypes)
+	}
+	if got.BodyScan.SkipPaths[1].Path != "/api/files/*" {
+		t.Errorf("skip_paths[1].path = %q, want /api/files/*", got.BodyScan.SkipPaths[1].Path)
+	}
+	if got.BodyScan.SkipPaths[1].MediaTypes == nil {
+		t.Error("skip_paths[1].media_types decoded to nil; want an empty list")
+	}
+	if len(got.BodyScan.SkipPaths[1].MediaTypes) != 0 {
+		t.Errorf("skip_paths[1].media_types = %v, want empty (any media type)",
+			got.BodyScan.SkipPaths[1].MediaTypes)
+	}
+}
+
+// ---------------------------------------------------------------------------
 // Meta
 // ---------------------------------------------------------------------------
 

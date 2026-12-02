@@ -81,6 +81,7 @@ func RegisterBuiltinPlugins(
 				CommandInjection: cfg.WAF.Rules.CommandInjection,
 			},
 			ExemptPaths: cfg.WAF.ExemptPaths,
+			BodyScan:    buildWAFBodyScanConfig(cfg.WAF.BodyScan),
 		},
 	}, logger))
 
