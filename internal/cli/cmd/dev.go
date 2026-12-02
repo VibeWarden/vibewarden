@@ -3,11 +3,13 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 
 	"github.com/spf13/cobra"
 
 	credentialsadapter "github.com/vibewarden/vibewarden/internal/adapters/credentials"
+	fsnotifyadapter "github.com/vibewarden/vibewarden/internal/adapters/fsnotify"
 	opsadapter "github.com/vibewarden/vibewarden/internal/adapters/ops"
 	scaffoldadapter "github.com/vibewarden/vibewarden/internal/adapters/scaffold"
 	templateadapter "github.com/vibewarden/vibewarden/internal/adapters/template"
@@ -122,7 +124,16 @@ Examples:
 
 			var svc *opsapp.DevService
 			if watch {
-				watcher := opsadapter.NewFsnotifyWatcher()
+				// Same watcher adapter as `vibew serve`: it survives the
+				// atomic rename that `vibew add` and editors use to replace
+				// vibewarden.yaml, which a file-inode-only watch does not
+				// (#1519).
+				level := slog.LevelWarn
+				if verbose {
+					level = slog.LevelDebug
+				}
+				watcherLogger := slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: level}))
+				watcher := fsnotifyadapter.NewWatcher(watcherLogger)
 				svc = opsapp.NewDevServiceWithWatcher(compose, generator, watcher)
 			} else {
 				svc = opsapp.NewDevServiceWithGenerator(compose, generator)

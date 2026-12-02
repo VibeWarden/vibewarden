@@ -23,6 +23,11 @@ type Watcher struct {
 	logger   *slog.Logger
 }
 
+// Watcher is the single ports.ConfigWatcher implementation: both `vibew serve`
+// and `vibew dev --watch` use it, so the atomic-replace guarantee in the port
+// doc comment holds for every watch in the binary.
+var _ ports.ConfigWatcher = (*Watcher)(nil)
+
 // NewWatcher creates a Watcher with the given logger and optional configuration.
 // If no WithDebounce option is supplied the debounce duration defaults to 500ms.
 func NewWatcher(logger *slog.Logger, opts ...ports.ConfigWatcherOption) *Watcher {
