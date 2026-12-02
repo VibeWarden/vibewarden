@@ -10,7 +10,7 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ---
 
-## [Unreleased]
+## [v0.24.0] - 2026-12-02
 
 ### Added
 
