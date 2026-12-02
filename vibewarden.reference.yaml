@@ -1390,6 +1390,12 @@ webhooks:
 # auto-generating them. Only set a field when you need full control over
 # the corresponding file. Most projects do not need this section.
 #
+# Path resolution: every path in this section is resolved from the directory
+# you run `vibew` from — the project root, where vibewarden.yaml lives. It is
+# NOT resolved from .vibewarden/generated/, even though that is where the
+# resulting files are written. So "./docker-compose.override.yml" means
+# <project-root>/docker-compose.override.yml.
+#
 # overrides:
 #   # Path to a custom kratos.yml. When set, VibeWarden mounts this file into
 #   # the Kratos container instead of generating one from the auth.* settings.

@@ -20,7 +20,7 @@ Adds the kratos and auth configuration sections with sensible defaults.
 Run 'vibew wrap' first if vibewarden.yaml does not exist.
 
 Next steps after enabling auth:
-  1. Start Kratos: docker compose up kratos
+  1. Start the stack (sidecar, app and Kratos): vibew dev
   2. Configure your login/registration UI at the URLs in vibewarden.yaml
   3. Set KRATOS_DB_PASSWORD and KRATOS_SECRETS_* environment variables`,
 		Args: cobra.MaximumNArgs(1),

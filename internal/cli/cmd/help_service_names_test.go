@@ -54,14 +54,15 @@ func composeTemplateServices(t *testing.T) map[string]bool {
 	return services
 }
 
-// helpText renders the cobra help output for the named subcommand.
-func helpText(t *testing.T, name string) string {
+// helpText renders the cobra help output for the named subcommand. Pass each
+// path segment separately for nested commands, e.g. helpText(t, "add", "auth").
+func helpText(t *testing.T, path ...string) string {
 	t.Helper()
 
 	root := cmd.NewRootCmd("test")
-	sub, _, err := root.Find([]string{name})
+	sub, _, err := root.Find(path)
 	if err != nil || sub == nil {
-		t.Fatalf("Find(%s): %v", name, err)
+		t.Fatalf("Find(%v): %v", path, err)
 	}
 
 	var out strings.Builder

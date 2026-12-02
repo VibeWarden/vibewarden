@@ -118,8 +118,25 @@ func (a *AdminAdapter) ListUsers(ctx context.Context, pagination ports.Paginatio
 
 	return &ports.PaginatedUsers{
 		Users: users,
-		Total: -1, // Kratos list endpoint does not return a total count.
+		Total: deriveTotal(page, perPage, len(identities)),
 	}, nil
+}
+
+// deriveTotal computes the total identity count from a single page of results.
+//
+// Kratos' list endpoint returns no total count, so the adapter used to report
+// -1 unconditionally — including for an empty list, where the answer is
+// plainly 0 (#1537). A short page (fewer items than per_page) is the last
+// page, which makes the total exact: every preceding page was full. Only a
+// full page leaves the total genuinely unknown, and -1 is reported then, as
+// documented on ports.PaginatedUsers.Total.
+//
+// page is 1-indexed.
+func deriveTotal(page, perPage, got int) int {
+	if got >= perPage {
+		return -1 // a full page: there may be more identities beyond it.
+	}
+	return (page-1)*perPage + got
 }
 
 // GetUser implements ports.UserAdmin.

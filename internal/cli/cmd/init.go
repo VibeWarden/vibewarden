@@ -180,11 +180,20 @@ Examples:
 }
 
 // printInitSuccessMessage writes next-steps guidance to cmd's output writer.
+//
+// projectName is the directory-derived name. The name echoed to the user is
+// the *effective* one — opts.Name when --name was given — so the message
+// always agrees with the name: field written to vibewarden.yaml (#1537).
 func printInitSuccessMessage(cmd *cobra.Command, projectName string, opts scaffoldapp.InitProjectOptions) {
 	w := cmd.OutOrStdout()
 
+	displayName := projectName
+	if opts.Name != "" {
+		displayName = opts.Name
+	}
+
 	fmt.Fprintln(w, "")
-	fmt.Fprintf(w, "Project %q created!\n", projectName)
+	fmt.Fprintf(w, "Project %q created!\n", displayName)
 	if opts.Description != "" {
 		fmt.Fprintf(w, "Description: %s\n", opts.Description)
 	}
@@ -203,7 +212,7 @@ func printInitSuccessMessage(cmd *cobra.Command, projectName string, opts scaffo
 	fmt.Fprintln(w, "Next:")
 	fmt.Fprintln(w, "  1. Build your app per the application contract in AGENTS-VIBEWARDEN.md (must serve GET /health on upstream.port).")
 	fmt.Fprintln(w, "  2. Write a Dockerfile per the contract in AGENTS-VIBEWARDEN.md, then run: vibew doctor && vibew dev")
-	fmt.Fprintf(w, "  3. Kick off an AI agent: vibew prompt-template --name %s --describe \"<one-line description>\"\n", projectName)
+	fmt.Fprintf(w, "  3. Kick off an AI agent: vibew prompt-template --name %s --describe \"<one-line description>\"\n", displayName)
 	fmt.Fprintln(w, "")
 	fmt.Fprintf(w, "App runs on port %d, access via sidecar at https://localhost:8443\n", opts.Port)
 	fmt.Fprintln(w, "Documentation: https://vibewarden.dev/docs/quickstart")

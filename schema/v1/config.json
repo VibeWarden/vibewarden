@@ -1388,20 +1388,20 @@
     },
     "OverridesConfig": {
       "type": "object",
-      "description": "Escape hatches for users who need to supply hand-crafted configuration files instead of relying on VibeWarden's auto-generation.",
+      "description": "Escape hatches for users who need to supply hand-crafted configuration files instead of relying on VibeWarden's auto-generation. Relative paths are resolved from the directory vibew runs in (the project root, where vibewarden.yaml lives), not from .vibewarden/generated/.",
       "additionalProperties": false,
       "properties": {
         "kratos_config": {
           "type": "string",
-          "description": "Path to a custom kratos.yml file. When non-empty, VibeWarden uses this file instead of generating one."
+          "description": "Path to a custom kratos.yml file. When non-empty, VibeWarden uses this file instead of generating one. Relative to the project root."
         },
         "compose_file": {
           "type": "string",
-          "description": "Path to a custom docker-compose.yml file. When non-empty, VibeWarden uses this file instead of generating one."
+          "description": "Path to a custom docker-compose.yml file. When non-empty, VibeWarden uses this file instead of generating one. Relative to the project root."
         },
         "identity_schema": {
           "type": "string",
-          "description": "Path to a custom Kratos identity schema JSON file. When non-empty, used instead of the preset selected by auth.identity_schema."
+          "description": "Path to a custom Kratos identity schema JSON file. When non-empty, used instead of the preset selected by auth.identity_schema. Relative to the project root."
         }
       }
     },

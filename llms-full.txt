@@ -1129,6 +1129,9 @@ metrics, ready) are always exempt so probes keep working during downtime.
   overrides.compose_file     string    Path to custom docker-compose.yml
   overrides.identity_schema  string    Path to custom Kratos identity schema JSON
 
+Relative paths in this section are resolved from the directory vibew runs in
+(the project root, where vibewarden.yaml lives), not from .vibewarden/generated/.
+
 
 ## 6. Auth Modes In Detail
 
