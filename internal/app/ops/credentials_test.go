@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/vibewarden/vibewarden/internal/app/ops"
+	"github.com/vibewarden/vibewarden/internal/config"
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
 
@@ -23,12 +24,31 @@ type fakeRotator struct {
 	calls      int
 	capturedWD string
 	err        error
+
+	// onCall runs inside RotateCredentials so a test can observe the state of
+	// the world at the moment rotation happens. It is how the ordering of the
+	// destructive steps is pinned.
+	onCall func()
 }
 
 func (f *fakeRotator) RotateCredentials(_ context.Context, outputDir string) error {
 	f.calls++
 	f.capturedWD = outputDir
+	if f.onCall != nil {
+		f.onCall()
+	}
 	return f.err
+}
+
+// kratosConfig returns a config whose generated stack contains a vibew-managed
+// kratos-migrate + kratos-db pair, i.e. the shape for which a credential
+// rotation has to remove the Postgres volume in the same run.
+func kratosConfig() *config.Config {
+	cfg := defaultConfig()
+	cfg.Auth = config.AuthConfig{Mode: config.AuthModeKratos}
+	cfg.Kratos.External = false
+	cfg.Database.ExternalURL = ""
+	return cfg
 }
 
 // Ensure fakeRotator satisfies the port at compile time.
@@ -95,12 +115,143 @@ func TestDevService_RotateCredentials_RunsOnceBeforeGeneration(t *testing.T) {
 	for _, want := range []string{
 		"Rotating credentials",
 		".vibewarden/generated/.credentials",
-		"kratos-db volume",
-		"vibew down -v --yes",
-		"destroys local auth data: users, sessions",
+		"no vibew-managed kratos-db",
 	} {
 		if !strings.Contains(out, want) {
-			t.Errorf("rotation warning missing %q\ngot:\n%s", want, out)
+			t.Errorf("rotation notice missing %q\ngot:\n%s", want, out)
+		}
+	}
+	// `vibew dev` is starting the stack right now, so it must not tell the
+	// user to wipe the volume "before the next start" — that contradiction is
+	// what #1538's review flagged.
+	if strings.Contains(out, "before the next") {
+		t.Errorf("dev rotation notice must not defer work to 'the next start'\ngot:\n%s", out)
+	}
+}
+
+// TestDevService_RotateCredentials_KratosProject_RefusedWithoutVolumeRemoval
+// pins the behaviour for the scenario the flag exists for: a project whose
+// kratos-db volume already holds a Postgres password. Rotating without
+// removing that volume can only end in a kratos-migrate authentication
+// failure, so Run refuses before touching anything and names the sequence that
+// works.
+func TestDevService_RotateCredentials_KratosProject_RefusedWithoutVolumeRemoval(t *testing.T) {
+	tests := []struct {
+		name string
+		opts ops.DevOptions
+	}{
+		{"plain dev", ops.DevOptions{RotateCredentials: true}},
+		{"rebuild without volumes", ops.DevOptions{RotateCredentials: true, Rebuild: true}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fc := &fakeCompose{}
+			fg := &fakeGenerator{}
+			fr := &fakeRotator{}
+			svc := ops.NewDevServiceWithGenerator(fc, fg).WithCredentialRotator(fr)
+
+			var buf bytes.Buffer
+			err := svc.Run(context.Background(), kratosConfig(), tt.opts, &buf)
+			if err == nil {
+				t.Fatal("Run() expected an error for a rotation that cannot produce a working stack, got nil")
+			}
+			if !errors.Is(err, ops.ErrRotateNeedsVolumeRemoval) {
+				t.Errorf("Run() error = %v, want ErrRotateNeedsVolumeRemoval", err)
+			}
+			if fr.calls != 0 {
+				t.Errorf("RotateCredentials() called %d times on the refused path, want 0", fr.calls)
+			}
+			if fg.generateCalled {
+				t.Error("Generate() must not run when the rotation is refused")
+			}
+			if fc.upCalled != 0 {
+				t.Error("compose up must not run when the rotation is refused")
+			}
+			// The error has to carry the working one-command path, otherwise
+			// the user is left to discover the ordering themselves.
+			for _, want := range []string{
+				"vibew dev --rebuild --volumes --rotate-credentials",
+				"vibew down -v --yes",
+				"destroys local auth data: users, sessions",
+			} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("refusal missing %q\ngot:\n%s", want, err.Error())
+				}
+			}
+		})
+	}
+}
+
+// TestRebuild_Volumes_RotateCredentials_OrdersDestructiveSteps is the coverage
+// for the sequence `vibew dev --rebuild --volumes --rotate-credentials`, the
+// one documented path that both rotates and leaves a startable stack. It pins
+// the ordering: the volumes and the stale credential files go first, and
+// rotation runs afterwards, on an empty slate.
+func TestRebuild_Volumes_RotateCredentials_OrdersDestructiveSteps(t *testing.T) {
+	runInTempProjectDir(t, []string{"vibewarden"})
+	credPath, envPath := writeGeneratedCredentialFiles(t)
+
+	fc := &fakeCompose{}
+	fg := &fakeGenerator{}
+
+	var (
+		downCallsAtRotation int
+		credsPresentAtRotation,
+		generateCalledAtRotation bool
+	)
+	fr := &fakeRotator{onCall: func() {
+		downCallsAtRotation = fc.downCalled
+		_, statErr := os.Stat(credPath)
+		credsPresentAtRotation = statErr == nil
+		generateCalledAtRotation = fg.generateCalled
+	}}
+
+	svc := ops.NewDevServiceWithGenerator(fc, fg).WithCredentialRotator(fr)
+	cfg := kratosConfig()
+	cfg.App.Build = "." // user-managed build: skips the rmi+build steps
+
+	var buf bytes.Buffer
+	if err := svc.Rebuild(context.Background(), cfg, ops.DevOptions{
+		Rebuild:           true,
+		RebuildVolumes:    true,
+		RotateCredentials: true,
+	}, &fakeBuilder{}, &buf); err != nil {
+		t.Fatalf("Rebuild() unexpected error: %v", err)
+	}
+
+	if fr.calls != 1 {
+		t.Fatalf("RotateCredentials() called %d times, want exactly 1", fr.calls)
+	}
+	if downCallsAtRotation != 1 {
+		t.Errorf("compose.Down ran %d times before rotation, want 1: the volume must go first",
+			downCallsAtRotation)
+	}
+	if !fc.capturedDownOpts.Volumes {
+		t.Error("compose.Down must be called with Volumes: true on the --volumes path")
+	}
+	if credsPresentAtRotation {
+		t.Error("the stale .credentials must be deleted before rotation runs")
+	}
+	if generateCalledAtRotation {
+		t.Error("rotation must run before generation, not after")
+	}
+	if !fg.generateCalled {
+		t.Error("Generate() must still run after rotation")
+	}
+	// Neither fake writes files back, so both stay gone; in production the
+	// rotator rewrites .credentials and Generate rewrites .env.
+	assertFileAbsent(t, credPath)
+	assertFileAbsent(t, envPath)
+
+	out := buf.String()
+	for _, want := range []string{
+		"Deleted .credentials and .env",
+		"Rotating credentials",
+		"--volumes removed the kratos-db volume in this run",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output missing %q\ngot:\n%s", want, out)
 		}
 	}
 }
@@ -406,6 +557,53 @@ func TestCredentialRotationWarning(t *testing.T) {
 			}
 			if strings.ContainsAny(got, "<>") {
 				t.Errorf("warning must not contain bracketed placeholders\ngot:\n%s", got)
+			}
+		})
+	}
+}
+
+// TestDevCredentialRotationNotice covers the `vibew dev` variant of the
+// rotation text. Unlike the `vibew generate` warning it must never defer work
+// to "the next start": dev is starting the stack in the same invocation, so
+// the two renderings deliberately differ.
+func TestDevCredentialRotationNotice(t *testing.T) {
+	tests := []struct {
+		name           string
+		outputDir      string
+		volumesRemoved bool
+		wantPath       string
+		want           string
+	}{
+		{
+			name:           "volumes removed in this run",
+			outputDir:      "",
+			volumesRemoved: true,
+			wantPath:       ".vibewarden/generated/.credentials",
+			want:           "--volumes removed the kratos-db volume in this run",
+		},
+		{
+			name:           "project without a managed kratos-db",
+			outputDir:      "out",
+			volumesRemoved: false,
+			wantPath:       "out/.credentials",
+			want:           "no vibew-managed kratos-db",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ops.DevCredentialRotationNotice(tt.outputDir, tt.volumesRemoved)
+			if !strings.Contains(got, tt.wantPath) {
+				t.Errorf("notice missing path %q\ngot:\n%s", tt.wantPath, got)
+			}
+			if !strings.Contains(got, tt.want) {
+				t.Errorf("notice missing %q\ngot:\n%s", tt.want, got)
+			}
+			if strings.Contains(got, "before the next") {
+				t.Errorf("dev notice must not defer the volume wipe to the next start\ngot:\n%s", got)
+			}
+			if strings.ContainsAny(got, "<>") {
+				t.Errorf("notice must not contain bracketed placeholders\ngot:\n%s", got)
 			}
 		})
 	}

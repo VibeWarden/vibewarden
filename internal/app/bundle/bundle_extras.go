@@ -68,9 +68,11 @@ const envTemplateName = ".env.template"
 //
 // priorDotEnv is the byte content of the user's .env captured BEFORE the
 // generator ran (priorExisted reports whether the snapshot was actually
-// taken). The generator unconditionally writes a fresh .env with
-// randomised credentials on every invocation, so the snapshot is how we
-// honour the "preserved across runs" contract for .env.
+// taken). The generator reuses the credential values across bundles since
+// ADR-115, but it still rewrites .env from scratch on every invocation with
+// the five credential keys and nothing else, so the snapshot is how we honour
+// the "preserved across runs" contract for the bundle-only keys and user
+// edits in .env.
 //
 // When s.bundleFS is nil this function is a no-op — existing callers like
 // vibew deploy --dry-run never wired a BundleFS, so the extras are
@@ -132,6 +134,8 @@ func (s *Service) writeBundleExtras(ctx context.Context, opts BundleOptions, out
 	//                                   but migrate deprecated OPENBAO_DEV_ROOT_TOKEN
 	//                                   → OPENBAO_ROOT_TOKEN in-place (#1345).
 	//   - priorExisted + Overwrite   → drop the snapshot; treat as first run.
+	//                                   Bundle rotated .credentials first, so
+	//                                   the values merged in below are fresh.
 	//   - !priorExisted              → first run: merge whatever the
 	//                                   generator just wrote with the
 	//                                   bundle body so the file holds both

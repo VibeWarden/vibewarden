@@ -231,8 +231,11 @@ the next 'vibew dev' generates fresh credentials.
 
 `--rotate-credentials` (bool, default false) on `vibew generate` and `vibew dev`.
 Rotation needs no prompt: the flag *is* the opt-in, and prompting would break
-non-interactive use. Both commands print this block before rotating (bracket-free because
-every token is literal and runnable, per the cross-LLM literal-vs-template rule):
+non-interactive use. All rendered text is bracket-free because every token is literal and
+runnable, per the cross-LLM literal-vs-template rule.
+
+`vibew generate --rotate-credentials` only rewrites files — it starts nothing — so its
+block can legitimately defer the volume removal to the next start:
 
 ```
 Rotating credentials: all values in .vibewarden/generated/.credentials are being replaced.
@@ -242,13 +245,51 @@ Rotating credentials: all values in .vibewarden/generated/.credentials are being
   (destroys local auth data: users, sessions):
 
     vibew down -v --yes
+
+  It deletes the rotated .credentials and .env along with the volume, so the next
+  'vibew dev' generates a matching set.
 ```
 
-`vibew dev --rotate-credentials` does **not** imply volume removal — implicit data
-destruction is worse than a failed startup that the #1436 diagnostic already explains.
-`--rotate-credentials` combines legally with `--watch` (rotate once, then watch) and with
-`--rebuild --volumes` (volume is wiped anyway, so no mismatch results). No new mutual
-exclusions.
+`vibew dev` is starting the stack in the same invocation, so the same text would
+contradict the command the user just ran, and rotating in place could only end in the
+`kratos-migrate` authentication failure this ADR exists to remove. `vibew dev` therefore
+splits the two cases:
+
+- **Project with a vibew-managed `kratos-db`** (`auth.mode: kratos`, not external, no
+  `database.external_url` — the existing `localKratosMigrateService` predicate) and the
+  run does **not** remove volumes: `Run` **refuses** before any Docker call with
+  `ErrRotateNeedsVolumeRemoval` and names the one sequence that works:
+
+  ```
+  Rotate the credentials and remove the volume in one run (destroys local auth data: users, sessions):
+
+      vibew dev --rebuild --volumes --rotate-credentials
+
+    or: vibew down -v --yes && vibew dev
+  ```
+
+  Refusing was chosen over having `vibew dev --rotate-credentials` silently remove the
+  volume itself: implicit destruction of local identities behind a flag that says
+  "rotate credentials" is worse than an error that names the destructive command.
+
+- **Otherwise** (`--rebuild --volumes` removed the volume and the stale files earlier in
+  the same run, or the project runs no vibew-managed `kratos-db` at all): rotation
+  proceeds and prints the dev notice, which states which of the two applied instead of
+  telling the user to run anything.
+
+`vibew dev --rebuild --volumes --rotate-credentials` is therefore the documented
+one-command rotation path and is spelled out in `vibew dev --help`, `docs/troubleshooting.md`
+and `llms-full.txt`. Ordering inside that path is fixed by `Rebuild`: `compose down -v` →
+delete `.credentials`/`.env` → rotate → generate → `compose up`. `--rotate-credentials`
+still combines legally with `--watch` (rotate once, then watch) on a project without a
+managed `kratos-db`. No new mutual exclusions.
+
+**`vibew bundle`** drives the same generator, so the reuse behaviour reaches its output
+directory too (see Consequences). Its existing `--overwrite` flag, which already means
+"treat this as a first run" for `.env`, now also rotates the credentials behind that
+`.env` — otherwise the two halves of one flag would disagree and `--overwrite` would ship
+the previous secrets inside a file it just advertised as replaced. Bundling into a fresh
+`--output` directory is the other way to obtain an independent set. No new flag.
 
 ### File layout
 
@@ -270,7 +311,10 @@ No new production files. Changed files:
 | `internal/app/ops/kratos_migrate_diag_test.go` | pinned-string updates |
 | `internal/adapters/credentials/store.go` | file-header comment points at `--rotate-credentials` |
 | `internal/cli/cmd/generate.go` | `--rotate-credentials` flag, warning block, rotate-then-generate |
-| `internal/cli/cmd/dev.go` | `--rotate-credentials` flag, `WithCredentialRotator(generator)` |
+| `internal/cli/cmd/dev.go` | `--rotate-credentials` flag, `WithCredentialRotator(generator)`, help text for the one-command rotation path |
+| `internal/cli/cmd/down.go` | `-v` long description + flag help name the deleted credential files |
+| `internal/app/bundle/bundle.go` | rotate credentials on `--overwrite`; correct the `.env`-snapshot rationale |
+| `internal/app/bundle/bundle_credentials_test.go` | **new** — reuse / `--overwrite` rotation / fresh-output-dir semantics |
 | `internal/cli/cmd/dev_rebuild_test.go`, `internal/cli/cmd/down_test.go` | flag/behaviour coverage |
 | `test/integration/dev_credentials_test.go` | **new** — the acceptance integration test |
 | `docs/troubleshooting.md` | rewrite the credential-mismatch section for the rotation-only case |
@@ -291,13 +335,24 @@ Second `vibew dev` in a project that already booted once:
 6. Compose starts; `kratos-db` password matches the volume; `kratos-migrate` exits 0;
    users and sessions survive.
 
-`vibew dev --rotate-credentials`:
+`vibew dev --rotate-credentials` on a project with a vibew-managed `kratos-db`:
 
-1-2. `Run` prints the rotation warning and calls `RotateCredentials`, which writes five
-fresh values to `.credentials`.
-3. `Generate` reads the rotated file, finds it complete, reuses it, rewrites `.env`.
-4. If the user ignored the warning, `kratos-migrate` fails and the #1436 diagnostic prints
-   the `vibew down -v --yes` recovery — unchanged safety net.
+1. `Run` reaches the one-shot rotation step and sees that this run removes no volumes.
+2. It returns `ErrRotateNeedsVolumeRemoval` naming
+   `vibew dev --rebuild --volumes --rotate-credentials`. Nothing is written, nothing is
+   started, `.credentials` is untouched.
+
+`vibew dev --rebuild --volumes --rotate-credentials`:
+
+1. `Rebuild` runs `compose.Down(Volumes: true)`, so the `kratos-db` volume and its
+   password are gone, then `removeGeneratedCredentialFiles` deletes `.credentials` and
+   `.env`.
+2. `Rebuild` calls `Run`, whose rotation step now has volumes removed: it prints the dev
+   notice and writes five fresh values to `.credentials`.
+3. `Generate` reads the rotated file, finds it complete, reuses it, writes `.env`.
+4. Compose starts; `kratos-db` initialises an empty volume with the new password;
+   `kratos-migrate` exits 0. The #1436 diagnostic stays wired as the safety net for any
+   other cause of mismatch (a hand-edited file, a restored volume).
 
 `vibew down -v --yes`:
 
@@ -348,12 +403,28 @@ files and prints them; `down` without `-v` leaves them; deletion is skipped on t
 no-compose-file early return; aborted confirmation deletes nothing;
 `--rebuild --volumes` deletes, `--rebuild` alone does not.
 
+The rotation *ordering* is pinned too, because a sequence the CLI recommends but that
+cannot work is the defect this ADR removes: a rotation on a managed-`kratos-db` project
+without volume removal returns `ErrRotateNeedsVolumeRemoval` and touches nothing, and on
+`--rebuild --volumes --rotate-credentials` the fake rotator records, at the moment it is
+called, that `compose.Down` has already run, that the stale `.credentials` is already
+gone, and that `Generate` has not run yet.
+
+**Unit, bundle** (`internal/app/bundle/bundle_credentials_test.go`, real generator +
+credential adapters on `t.TempDir()`): a plain re-bundle into one output directory changes
+no credential value and `.env` agrees with `.credentials`; `--overwrite` changes all five
+and `.env` follows; two empty output directories yield independent sets.
+
 **Integration** (`test/integration/dev_credentials_test.go`, `//go:build integration`,
 skips when `docker`/`vibew` are absent, mirroring `test/integration/down_test.go`) — the
 acceptance test from the issue: scaffold a temp project, `vibew dev`, make an unrelated
 `vibewarden.yaml` edit, `vibew dev` again, then assert (a) `kratos-migrate` exited 0 on
 the second run, (b) `vibew doctor` reports the "Kratos DB credentials" check passing,
 (c) `POSTGRES_PASSWORD` is unchanged between runs. Teardown with `vibew down -v --yes`.
+A second case in the same file covers the rotation path end to end: `vibew dev
+--rotate-credentials` on a Kratos project exits non-zero and names the one-command path
+with `.credentials` untouched, and `vibew dev --rebuild --volumes --rotate-credentials`
+then starts cleanly with a changed `POSTGRES_PASSWORD` and `kratos-migrate` exiting 0.
 
 Nothing is mocked that touches real credential bytes: the domain merge is pure, the store
 is exercised against a temp dir, and only the generator (entropy source) and the rotator
@@ -378,8 +449,11 @@ already imported in the touched packages. No license review required.
 - `seed-secrets.sh` writes the real OpenBao root token back into `.credentials` in prod
   mode (see `GeneratedCredentials.OpenBaoProdToken`); `Generate` no longer clobbers that
   write-back.
-- `vibew bundle` determinism improves slightly: two bundles from the same output directory
-  now carry the same credentials.
+- `vibew bundle` improves in the same way as `vibew dev`, because it drives the same
+  generator: re-bundling into the same output directory keeps the credentials already
+  there, so a remote host that preserved its Postgres volume across deploys keeps
+  authenticating. Two bundles from one output directory are also that much closer to
+  byte-identical.
 - Secret hygiene: `down -v` stops leaving a `.credentials`/`.env` pair behind for a stack
   that no longer exists.
 
@@ -391,11 +465,17 @@ already imported in the touched packages. No license review required.
   finds nothing until the next `generate` — documented in the summary line and the docs.
 - Upgrading projects that are *already* in the broken state are not auto-repaired; they
   need one `vibew down -v --yes`. Documented as an upgrade note.
-- `vibew bundle` (default output `.vibewarden/bundle/`) still starts from an empty
-  directory, so each bundle gets fresh credentials and the same volume-mismatch class of
-  failure remains possible on a **remote** host that keeps its Postgres volume across
-  deploys. Out of scope here (PM scoped this to the local generated stack); worth a
-  follow-up issue for the deploy path.
+- `vibew bundle` inherits the reuse behaviour whether or not that was the intent of the
+  PM scoping: its output directory is only `MkdirAll`-ed, never removed, so the second
+  bundle into `.vibewarden/deploy/<env>/` finds the first bundle's `.credentials` and
+  reuses it. Two consequences, both accepted rather than deferred: `vibew bundle` no
+  longer rotates per run, and two bundles taken from one output directory would ship the
+  **same** Postgres/Kratos/Grafana/OpenBao secrets to two different hosts. The second is
+  why `--overwrite` rotates (see CLI surface) and why a fresh `--output` directory still
+  yields an independent set; both are pinned by tests in `internal/app/bundle/`. What
+  remains out of scope is the *remote* recovery story: a host whose Postgres volume was
+  initialised by a bundle that has since been `--overwrite`-rotated still needs its
+  volume removed by hand, and `vibew` has no remote equivalent of `down -v`.
 - `.env` is still written at 0644 while containing secrets — pre-existing on `main`, not
   introduced or widened here, and now cleaned up by `down -v`. Tightening it to 0600 is a
   separate one-line change and a separate issue.

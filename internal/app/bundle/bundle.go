@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"text/template"
@@ -57,9 +58,14 @@ type BundleOptions struct { //nolint:revive // kept stable across package rename
 
 	// Overwrite, when true, replaces an existing .env in the output
 	// directory. When false (the default), an existing .env is preserved so
-	// user edits survive re-running vibew bundle. This flag is honoured only
-	// by the extras pipeline (bundle_extras.go) — it has no effect on the
-	// deterministic files (docker-compose.yml, vibewarden.yaml, .credentials).
+	// user edits survive re-running vibew bundle.
+	//
+	// Since ADR-115 it also rotates the credentials behind that .env: the
+	// generator reuses an existing .credentials in the output directory, so
+	// "treat this as a first run" has to cover both files or --overwrite would
+	// drop the preserved .env while silently keeping the old secrets. It is the
+	// supported way to get a second, independent credential set out of one
+	// project (the other being a fresh --output-dir).
 	Overwrite bool
 
 	// SkipImage, when true, omits image.tar from the bundle. This is the
@@ -135,16 +141,19 @@ func (s *Service) Bundle(ctx context.Context, opts BundleOptions) error {
 	}
 
 	// Snapshot the pre-existing .env (if any) BEFORE the generator runs.
-	// The generator unconditionally writes a fresh .env with randomised
-	// credentials every invocation; without this snapshot, re-running
-	// `vibew bundle` would destroy user edits even though the idempotency
-	// contract says the .env is preserved across runs.
+	// Since ADR-115 the credential *values* are reused across bundles, but the
+	// generator still rewrites .env from scratch on every invocation and the
+	// file it writes holds nothing but the five credential keys. Without this
+	// snapshot, re-running `vibew bundle` would destroy the bundle-only keys
+	// (VIBEWARDEN_APP_IMAGE, VIBEWARDEN_PROFILE, keys seeded from
+	// .env.template) and any user edits, even though the idempotency contract
+	// says the .env is preserved across runs.
 	priorDotEnv, priorExisted := s.snapshotPriorDotEnv(outDir)
 
 	// Defer-safe restore: if the generator clobbers .env and then something
 	// downstream fails (bundleSingleSite OR writeBundleExtras), the user's
 	// snapshot must come back. Without this defer, a mid-run failure leaves
-	// the fresh-random-credentials .env on disk and destroys user edits —
+	// the generator's credentials-only .env on disk and destroys user edits —
 	// silently breaking the "preserved across runs" contract. Opts.Overwrite
 	// is the only path where the user explicitly asked to drop the snapshot.
 	restored := false
@@ -159,6 +168,17 @@ func (s *Service) Bundle(ctx context.Context, opts BundleOptions) error {
 		path := filepath.Join(outDir, fileDotEnv)
 		_ = s.bundleFS.WriteFile(path, priorDotEnv, 0o600)
 	}()
+
+	// --overwrite means "treat this as a first run", so the credentials behind
+	// the dropped .env are rotated here, before the generator reuses them.
+	// Rotation is a one-shot pre-step for the same reason as on the dev path
+	// (ADR-115): the generator must never take a rotation flag, or every
+	// regeneration would rotate.
+	if opts.Overwrite {
+		if err := s.rotateBundleCredentials(ctx, outDir); err != nil {
+			return err
+		}
+	}
 
 	if err := s.bundleSingleSite(ctx, opts.Config, opts.ConfigPath, opts.ProdConfigPath, opts.ProjectName, outDir); err != nil {
 		return err
@@ -234,9 +254,34 @@ func (s *Service) runImageHealthCheck(ctx context.Context, opts BundleOptions) e
 	return nil
 }
 
+// rotateBundleCredentials replaces every credential under outDir with a fresh
+// value. It is called only on the --overwrite path; a plain `vibew bundle`
+// reuses the credentials already in the output directory (ADR-115), so two
+// bundles written to the same directory carry the same secrets and a host that
+// keeps its Postgres volume across deploys keeps authenticating.
+//
+// The rotator is taken from the configured generator instead of being injected
+// separately: the production generator (the generate application service)
+// implements ports.ConfigGenerator and ports.CredentialRotator over one
+// credential store, so the two cannot drift apart or be wired inconsistently.
+// A generator that does not implement rotation — the fakes in this package's
+// own tests, which never write credentials — leaves the directory untouched.
+func (s *Service) rotateBundleCredentials(ctx context.Context, outDir string) error {
+	rotator, ok := s.generator.(ports.CredentialRotator)
+	if !ok {
+		slog.Debug("configured generator does not implement credential rotation; --overwrite leaves .credentials untouched",
+			"output_dir", outDir)
+		return nil
+	}
+	if err := rotator.RotateCredentials(ctx, outDir); err != nil {
+		return fmt.Errorf("rotating bundle credentials for --overwrite: %w", err)
+	}
+	return nil
+}
+
 // snapshotPriorDotEnv reads the existing .env in outDir so the extras
-// pipeline can restore it after the generator clobbers the file with fresh
-// random credentials. Returns (nil, false) when the file is absent or when
+// pipeline can restore it after the generator rewrites the file with the
+// resolved credentials. Returns (nil, false) when the file is absent or when
 // no BundleFS is wired (in which case the extras pipeline is a no-op).
 func (s *Service) snapshotPriorDotEnv(outDir string) ([]byte, bool) {
 	if s.bundleFS == nil {

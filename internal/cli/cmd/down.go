@@ -19,7 +19,7 @@ import (
 // Examples:
 //
 //	vibew down                  # stop the stack, preserve volumes
-//	vibew down -v --yes         # stop and remove volumes, no prompt
+//	vibew down -v --yes         # stop, remove volumes + credential files, no prompt
 //	vibew down --remove-orphans # also remove orphaned containers
 func NewDownCmd() *cobra.Command {
 	var (
@@ -37,8 +37,12 @@ Idempotent: running on an already-stopped stack is a no-op (exit 0).
 
 Flags:
   -v, --volumes         also remove named volumes (Let's Encrypt certs,
-                        Postgres data, etc.). Prompts for confirmation in a
-                        TTY unless --yes is also set.
+                        Postgres data, etc.) and delete
+                        .vibewarden/generated/.credentials and
+                        .vibewarden/generated/.env, so the credentials and the
+                        volume they unlock are destroyed together (ADR-115).
+                        Prompts for confirmation in a TTY unless --yes is also
+                        set.
       --remove-orphans  remove containers for services no longer in the
                         compose file.
       --yes             skip the confirmation prompt for --volumes.
@@ -68,7 +72,7 @@ Examples:
 		},
 	}
 
-	cmd.Flags().BoolVarP(&volumes, "volumes", "v", false, "also remove named volumes (destructive)")
+	cmd.Flags().BoolVarP(&volumes, "volumes", "v", false, "also remove named volumes and delete .vibewarden/generated/.credentials and .env (destructive)")
 	cmd.Flags().BoolVar(&removeOrphans, "remove-orphans", false, "remove containers for services no longer in the compose file")
 	cmd.Flags().BoolVar(&yes, "yes", false, "skip confirmation prompt for --volumes")
 

@@ -58,7 +58,7 @@ This writes a self-contained tree under `.vibewarden/bundle/`:
   docker-compose.yml    # image: pinned, never build:
   vibewarden.yaml       # merged base + production override, strict-validated
   sample.env            # regenerated every run — commit this
-  .env                  # first-run only; --overwrite to replace
+  .env                  # first-run only; --overwrite to replace + rotate
   image.tar             # omit with --skip-image for registry-pull flows
   README.md             # the deploy contract — read this on the host
   kratos/               # anything the generator produces (auth, credentials…)
@@ -70,7 +70,7 @@ Flags you may want:
 | Flag | Purpose |
 |------|---------|
 | `--output <dir>` | Override the default `.vibewarden/bundle/`. |
-| `--overwrite` | Replace an existing `.env` in the output dir. First run writes it; subsequent runs preserve the user's edits unless `--overwrite` is set. |
+| `--overwrite` | Replace an existing `.env` in the output dir **and** rotate the credentials behind it. First run writes both; subsequent runs preserve the user's `.env` edits and reuse the `.credentials` already there unless `--overwrite` is set. Use it (or a fresh `--output`) when a bundle needs its own credential set — bundling for a second host, say. |
 | `--skip-image` | Do not package `image.tar`. Useful when `app.image` points at a registry the VPS can pull from. |
 | `--image <tag>` | Override the packaged image tag. Defaults to `<project>-app:latest`. |
 | `--print-deploy --host <h> --user <u> --path <p>` | Substitute an ad-hoc SSH target and remote path into the printed "Next: deploy" stdout block for this invocation only. Overrides `deploy.host` from `vibewarden.production.yaml` for stdout; the bundle README is unaffected. All three sub-flags are required together. Use this in CI pipelines or for one-off deploys to a different host without mutating config. |

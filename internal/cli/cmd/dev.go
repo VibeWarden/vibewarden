@@ -72,8 +72,16 @@ Pass --rebuild --volumes to also remove named volumes (kratos-db data, LE certs,
 
 Generated credentials in .vibewarden/generated/.credentials are created once per
 project and reused on every later run, so repeated 'vibew dev' keeps your local
-users and sessions. Pass --rotate-credentials to replace them all; the kratos-db
-volume then has to be removed with 'vibew down -v --yes' before the next start.
+users and sessions. Pass --rotate-credentials to replace them all. On a project
+with auth.mode: kratos the kratos-db volume keeps the password it was created
+with, so rotation has to remove that volume in the same run:
+
+  vibew dev --rebuild --volumes --rotate-credentials
+
+That is the one-command path, and it destroys local auth data: users, sessions.
+Plain 'vibew dev --rotate-credentials' is refused on such a project rather than
+started into a kratos-migrate authentication failure; without a vibew-managed
+kratos-db it rotates and starts normally.
 
 Examples:
   vibew dev
@@ -81,7 +89,7 @@ Examples:
   vibew dev --config ./my-vibewarden.yaml
   vibew dev --rebuild
   vibew dev --rebuild --volumes
-  vibew dev --rotate-credentials`,
+  vibew dev --rebuild --volumes --rotate-credentials`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Flag-conflict validation before doing any I/O.
 			if rebuild && watch {
@@ -173,7 +181,7 @@ Examples:
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "stream docker compose stderr during successful startup (always streamed on failure)")
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "stop stack, remove app image, rebuild via vibew build, and start (recovery for image-identity mismatch)")
 	cmd.Flags().BoolVar(&rebuildVolumes, "volumes", false, "remove named volumes during --rebuild (requires --rebuild; also removes kratos-db data and LE certs)")
-	cmd.Flags().BoolVar(&rotateCredentials, "rotate-credentials", false, "replace all generated credentials before starting (requires 'vibew down -v --yes' afterwards)")
+	cmd.Flags().BoolVar(&rotateCredentials, "rotate-credentials", false, "replace all generated credentials before starting (with auth.mode: kratos, combine with --rebuild --volumes)")
 
 	if err := cmd.RegisterFlagCompletionFunc("config", func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 		return []string{"yaml", "yml"}, cobra.ShellCompDirectiveFilterFileExt

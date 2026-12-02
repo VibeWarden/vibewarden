@@ -29,9 +29,11 @@ import (
 // stack (the same stack wired by cmd/bundle.go and cmd/deploy.go) and runs
 // both code paths against the exact same project fixture.
 //
-// Credentials and .env are randomised every run, so they stay out of the
-// byte-identical set and are compared by file-set membership only — same
-// treatment ADR-085 §4 gives them.
+// Each run below writes to its own empty output directory, so the credentials
+// are generated independently (ADR-115 reuses them only within one output
+// directory). They therefore stay out of the byte-identical set and are
+// compared by file-set membership only — the same treatment ADR-085 §4 gives
+// .credentials and .env.
 func TestBundle_Parity_RealGenerator_CoreFilesByteIdentical(t *testing.T) {
 	// Realistic single-site fixture: base config + production override, same
 	// shape as a `vibew init` project after the user sets a domain.
@@ -136,8 +138,9 @@ tls:
 	}
 
 	// Semantic equality on the rest: the file sets must match modulo the
-	// ignore list. image.tar is SkipImage-ed, .credentials and .env carry
-	// randomised bytes every run. Extras from run B live in the in-memory
+	// ignore list. image.tar is SkipImage-ed, .credentials and .env are
+	// generated per output directory and so differ between the two runs.
+	// Extras from run B live in the in-memory
 	// FS and are expected to be absent from run A (the dry-run path does
 	// not call writeBundleExtras because BundleFS is nil by design).
 	ignore := map[string]bool{

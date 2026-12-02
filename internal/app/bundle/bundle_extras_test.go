@@ -442,7 +442,7 @@ func TestBundle_Extras_MultiSite_SkipsExtras(t *testing.T) {
 }
 
 // TestBundle_DotEnv_RestoredOnGeneratorFailure is the #1061 reviewer guard:
-// if the generator clobbers .env with fresh credentials and then fails
+// if the generator rewrites .env with the resolved credentials and then fails
 // partway through, the user's pre-run .env must be restored. Without the
 // defer in Bundle, a mid-run crash would leave the generator's fresh
 // random credentials on disk and destroy the user's edits silently.

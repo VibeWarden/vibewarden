@@ -368,20 +368,26 @@ only missing or empty values are filled in (ADR-115).
 
 Two other changes come with it, neither requiring a config change:
 
-- **`vibew generate --rotate-credentials` / `vibew dev --rotate-credentials`** force
-  fresh values on demand. Both warn that `vibew down -v --yes` is then required
-  before the next start.
+- **`vibew generate --rotate-credentials`** forces fresh values on demand and warns
+  that `vibew down -v --yes` is then required before the next start. On `vibew dev`
+  the rotation and the volume removal have to happen in one run, so the working form
+  is `vibew dev --rebuild --volumes --rotate-credentials`; a bare `vibew dev
+  --rotate-credentials` is refused on a vibew-managed Kratos stack and names that
+  command.
 - **`vibew down -v` (and `vibew dev --rebuild --volumes`) now also delete
   `.vibewarden/generated/.credentials` and `.vibewarden/generated/.env`**, so the
   credentials and the volume they unlock are destroyed together. `vibew secret get`
   finds nothing until the next `vibew dev` or `vibew generate`. Nothing is deleted
   in a directory with no generated compose file.
 
-`vibew bundle` is unchanged: it writes into a fresh `.vibewarden/bundle/`, so each
-bundle still carries newly generated credentials. A remote host that preserves its
-Postgres volume across deploys can still hit the same mismatch — copy the
-`POSTGRES_PASSWORD` line from the host's existing `.credentials` into the new bundle
-before deploying, or remove the volume there.
+`vibew bundle` inherits the same reuse: re-bundling into an output directory that
+already holds a `.credentials` keeps those values, so a host that preserved its
+Postgres volume across deploys keeps authenticating. The flip side is that two bundles
+from one output directory ship the same secrets — use `vibew bundle --overwrite`
+(which replaces the `.env` **and** rotates the credentials behind it) or a fresh
+`--output` directory when a second host needs its own set. If a host's volume was
+initialised with credentials you have since rotated, remove the volume on that host or
+copy its existing `POSTGRES_PASSWORD` into the bundle before deploying.
 
 ---
 

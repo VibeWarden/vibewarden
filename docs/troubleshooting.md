@@ -772,9 +772,11 @@ leaves the `Created` state.
 
 What can still cause a mismatch:
 
-- `vibew generate --rotate-credentials` or `vibew dev --rotate-credentials` — the
-  deliberate opt-in; both commands warn that `vibew down -v --yes` is required before
-  the next start.
+- `vibew generate --rotate-credentials` — the deliberate opt-in on the file-only
+  command. It warns that `vibew down -v --yes` is required before the next start.
+  `vibew dev --rotate-credentials` is refused on a vibew-managed Kratos stack for
+  exactly this reason; see
+  [Rotating credentials on purpose](#rotating-credentials-on-purpose) below.
 - `.credentials` was deleted, replaced or copied in from another project while the
   `kratos-db` volume was kept.
 - The volume was created by a different project that shares the Compose project name.
@@ -813,6 +815,45 @@ The check is scoped to vibew-managed Kratos stacks (`auth.mode: kratos`,
 `kratos.external: false`, no `database.external_url`). Any other `kratos-migrate`
 failure falls back to the generic `starting dev environment: ...` message — read the
 real cause with `vibew logs kratos-migrate`.
+
+### Rotating credentials on purpose
+
+On a project with `auth.mode: kratos`, replacing the credentials and keeping the
+`kratos-db` volume cannot produce a stack that starts. `vibew dev` therefore does both
+in one run, or not at all:
+
+```bash
+vibew dev --rebuild --volumes --rotate-credentials
+```
+
+That removes the volume, deletes `.vibewarden/generated/.credentials` and `.env`,
+generates a new set and starts the stack. It destroys local auth data (users,
+sessions). `vibew down -v --yes && vibew dev` has the same effect.
+
+A bare `vibew dev --rotate-credentials` on such a project stops before touching
+anything:
+
+```
+--rotate-credentials cannot start this stack on its own.
+
+  This project runs a vibew-managed kratos-db, and that volume keeps the
+  Postgres password it was initialised with. [...]
+
+Rotate the credentials and remove the volume in one run (destroys local auth data: users, sessions):
+
+    vibew dev --rebuild --volumes --rotate-credentials
+
+  or: vibew down -v --yes && vibew dev
+```
+
+Without a vibew-managed `kratos-db` (`auth.mode` other than `kratos`, an external
+Kratos, or an external database) there is no volume to invalidate, so
+`vibew dev --rotate-credentials` rotates and starts normally.
+
+`vibew generate --rotate-credentials` only rewrites the files — it starts nothing — so
+it is allowed on any project and tells you to run `vibew down -v --yes` before the next
+start. That command deletes the rotated files along with the volume, and the next
+`vibew dev` generates a matching set.
 
 ---
 

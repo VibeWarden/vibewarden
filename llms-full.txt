@@ -1656,7 +1656,9 @@ VibeWarden is operated via the `vibew` CLI. Below is the complete command list.
 | `vibew wrap` | Add VibeWarden sidecar to an existing project |
 | `vibew add <feature>` | Enable a feature (auth, rate-limiting, tls, metrics, admin) |
 | `vibew generate` | Regenerate docker-compose.yml from config. Credentials in `.vibewarden/generated/.credentials` are generated once per project and reused on every later run; only missing or empty values are filled in (ADR-115). |
-| `vibew generate --rotate-credentials` | Replace all five generated credentials. The `kratos-db` volume still holds the previous Postgres password, so `vibew down -v --yes` is required before the next start (destroys local auth data: users, sessions). Also available as `vibew dev --rotate-credentials`. |
+| `vibew generate --rotate-credentials` | Replace all five generated credentials without starting anything. The `kratos-db` volume still holds the previous Postgres password, so `vibew down -v --yes` is required before the next start (destroys local auth data: users, sessions). |
+| `vibew dev --rebuild --volumes --rotate-credentials` | The one-command rotation path for a running project: removes the volumes, deletes `.credentials`/`.env`, generates a fresh set and starts the stack (destroys local auth data: users, sessions). A bare `vibew dev --rotate-credentials` is refused on a vibew-managed Kratos stack (`auth.mode: kratos`, `kratos.external: false`, no `database.external_url`) because rotating without removing the volume can only fail in `kratos-migrate`; on any other project it rotates and starts normally. |
+| `vibew bundle --overwrite` | Replace the preserved `.env` in the output directory **and** rotate the credentials behind it. A plain `vibew bundle` reuses the `.credentials` already in its output directory, so use this (or a fresh `--output`) when a bundle needs its own credential set — for a second host, say. |
 | `vibew build` | Build the Docker image for the app. Since v0.18.3 also stamps `org.vibewarden.project-root-hash` and `org.vibewarden.project-root` Docker labels on the produced image for identity verification by `vibew dev`. |
 | `vibew dev` | Start local dev environment. Since v0.18.3 inspects the app image's project-root-hash label before compose-up and exits 1 with an actionable message when the label is missing or belongs to a different project. Recovery: `vibew dev --rebuild`. Custom images set via `app.image:` are skipped automatically with an INFO line. Docker unavailable (socket permission denied or daemon not running) exits 3 with an operator-friendly hint block. |
 | `vibew dev --rebuild` | Stop the stack, remove the app image, rebuild via `vibew build`, and start the stack. Recovery path for the image-identity mismatch block (#1219). Volumes are preserved by default. |
@@ -1742,6 +1744,9 @@ arch, created, size, target platform, freshness, warnings). Flags:
 - `--output` -- output directory (default: .vibewarden/bundle)
 - `--overwrite` -- replace an existing .env in --output (otherwise preserved
   across re-runs; the snapshot is restored even if the generator fails mid-run)
+  and rotate the credentials behind it: a plain re-bundle reuses the
+  .credentials already in --output (ADR-115), so --overwrite or a fresh
+  --output is how a bundle gets its own credential set
 - `--image` -- docker image tag to package via `docker save`
   (default: `<project>-app:latest`)
 - `--skip-image` -- do not package image.tar (for users who pull from a registry)
@@ -1784,7 +1789,7 @@ Output layout:
 - `README.md` -- opens with a fenced bash block containing the literal deploy commands (tar pipe/ssh/docker/curl), substituted from app.name and tls.domain; prose sections explain the non-obvious traps and read-only inspection recipes
 - `MANIFEST.md` -- auto-generated, sorted file listing with one-line descriptions; unknown files get "bundle artifact"
 - `image.tar` -- omitted with `--skip-image`
-- `kratos/`, `.credentials` -- whatever the generator produces
+- `kratos/`, `.credentials` -- whatever the generator produces; `.credentials` is reused across re-runs into the same `--output` (rotated by `--overwrite`)
 
 Multi-site projects (`sites/<name>/vibewarden.yaml`) hard-fail on
 production bundle with `multi-site bundle is post-v1 (see #1169)`; the

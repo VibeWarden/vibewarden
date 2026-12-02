@@ -287,3 +287,116 @@ func TestDevCredentials_DownVolumesDeletesCredentialFiles(t *testing.T) {
 		t.Error("POSTGRES_PASSWORD is empty after regenerating from a clean state")
 	}
 }
+
+// TestDevCredentials_RotationRequiresVolumeRemoval covers the rotation half of
+// ADR-115 end to end: the sequence the CLI tells the user to run must actually
+// work, and the one that cannot work must be refused instead of started.
+//
+// Phase 1 needs no stack at all — `vibew dev --rotate-credentials` on a Kratos
+// project is rejected before any Docker call, with the credentials left
+// untouched. Phase 2 runs the documented one-command path and asserts the
+// stack comes up with the new password and kratos-migrate exits 0.
+func TestDevCredentials_RotationRequiresVolumeRemoval(t *testing.T) {
+	if _, err := exec.LookPath("docker"); err != nil {
+		t.Skip("docker not on PATH; skipping dev credentials integration test")
+	}
+	if _, err := exec.LookPath("vibew"); err != nil {
+		t.Skip("vibew binary not on PATH; skipping dev credentials integration test")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "docker", "version").Run(); err != nil {
+		t.Skipf("docker daemon unreachable: %v", err)
+	}
+
+	workDir := filepath.Join(t.TempDir(), "credsrotate")
+	if err := os.MkdirAll(workDir, 0o750); err != nil {
+		t.Fatalf("creating project dir: %v", err)
+	}
+
+	initCmd := exec.CommandContext(ctx, "vibew", "init",
+		"--port", strconv.Itoa(upstreamPort),
+		"--non-interactive",
+	)
+	initCmd.Dir = workDir
+	if out, err := initCmd.CombinedOutput(); err != nil {
+		t.Fatalf("vibew init: %v\n%s", err, out)
+	}
+
+	writeMinimalAppDockerfile(t, workDir, upstreamPort)
+	enableKratosAuth(t, workDir)
+	setSidecarPort(t, workDir, 20000+rand.Intn(20000)) //nolint:gosec // test port selection, not crypto
+
+	t.Cleanup(func() {
+		cleanCtx, cleanCancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		defer cleanCancel()
+		down := exec.CommandContext(cleanCtx, "vibew", "down", "-v", "--yes")
+		down.Dir = workDir
+		if out, err := down.CombinedOutput(); err != nil {
+			t.Logf("teardown vibew down -v --yes: %v\n%s", err, out)
+		}
+	})
+
+	// Establish a credential set without starting anything.
+	genCmd := exec.CommandContext(ctx, "vibew", "generate")
+	genCmd.Dir = workDir
+	if out, err := genCmd.CombinedOutput(); err != nil {
+		t.Fatalf("vibew generate: %v\n%s", err, out)
+	}
+	before := readGeneratedDotenv(t, workDir, ".credentials")
+
+	// --- phase 1: the unachievable sequence is refused -------------------
+	bareRotate := exec.CommandContext(ctx, "vibew", "dev", "--rotate-credentials")
+	bareRotate.Dir = workDir
+	bareOut, bareErr := bareRotate.CombinedOutput()
+	if bareErr == nil {
+		t.Fatalf("vibew dev --rotate-credentials must fail on a Kratos project, got success:\n%s", bareOut)
+	}
+	if !strings.Contains(string(bareOut), "vibew dev --rebuild --volumes --rotate-credentials") {
+		t.Errorf("refusal must name the working one-command path, got:\n%s", bareOut)
+	}
+	afterRefusal := readGeneratedDotenv(t, workDir, ".credentials")
+	if afterRefusal["POSTGRES_PASSWORD"] != before["POSTGRES_PASSWORD"] {
+		t.Error("a refused rotation must leave .credentials untouched")
+	}
+
+	// --- phase 2: the documented one-command path works ------------------
+	rotate := exec.CommandContext(ctx, "vibew", "dev",
+		"--rebuild", "--volumes", "--rotate-credentials")
+	rotate.Dir = workDir
+	rotateOut, rotateErr := rotate.CombinedOutput()
+	if rotateErr != nil {
+		t.Fatalf("vibew dev --rebuild --volumes --rotate-credentials failed: %v\n%s", rotateErr, rotateOut)
+	}
+	if strings.Contains(string(rotateOut), "credential mismatch") {
+		t.Fatalf("the rotation path reported a credential mismatch:\n%s", rotateOut)
+	}
+
+	after := readGeneratedDotenv(t, workDir, ".credentials")
+	if after["POSTGRES_PASSWORD"] == before["POSTGRES_PASSWORD"] {
+		t.Error("POSTGRES_PASSWORD unchanged after --rotate-credentials")
+	}
+	env := readGeneratedDotenv(t, workDir, ".env")
+	if env["POSTGRES_PASSWORD"] != after["POSTGRES_PASSWORD"] {
+		t.Errorf(".env POSTGRES_PASSWORD = %q, want the rotated value %q",
+			env["POSTGRES_PASSWORD"], after["POSTGRES_PASSWORD"])
+	}
+
+	composeFile := filepath.Join(workDir, ".vibewarden", "generated", "docker-compose.yml")
+	psOut, psErr := exec.CommandContext(ctx, "docker", "compose", "-f", composeFile,
+		"ps", "--all", "--format", "{{.Service}} {{.ExitCode}}").Output()
+	if psErr != nil {
+		t.Fatalf("docker compose ps --all: %v", psErr)
+	}
+	for _, line := range strings.Split(string(psOut), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[0] != "kratos-migrate" {
+			continue
+		}
+		if fields[1] != "0" {
+			logs, _ := exec.CommandContext(ctx, "docker", "compose", "-f", composeFile, //nolint:errcheck
+				"logs", "--tail", "50", "kratos-migrate").CombinedOutput()
+			t.Errorf("kratos-migrate exit code = %s after the rotation path, want 0\nlogs:\n%s", fields[1], logs)
+		}
+	}
+}

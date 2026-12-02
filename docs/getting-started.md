@@ -436,15 +436,19 @@ missing or empty. That is what keeps the `kratos-db` volume readable — Postgre
 only honours `POSTGRES_PASSWORD` when it initialises an empty volume, so a
 password that changed between runs would lock you out of your own local users.
 
-To replace all five values on purpose:
+To replace all five values on purpose, rotate and drop the `kratos-db` volume in
+one run:
 
 ```bash
-vibew generate --rotate-credentials   # or: vibew dev --rotate-credentials
+vibew dev --rebuild --volumes --rotate-credentials
 ```
 
-Both commands warn that the `kratos-db` volume still holds the previous password.
-Run `vibew down -v --yes` before the next start, which destroys local auth data
-(users, sessions).
+This destroys local auth data (users, sessions), because the volume holding the
+previous password has to go for the new one to take effect. `vibew generate
+--rotate-credentials` rewrites the files without starting anything and tells you to
+run `vibew down -v --yes` before the next start. A bare `vibew dev
+--rotate-credentials` is refused on a Kratos project and names the command above —
+see [Rotating credentials on purpose](troubleshooting.md#rotating-credentials-on-purpose).
 
 ---
 
