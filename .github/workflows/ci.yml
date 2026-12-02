@@ -108,7 +108,9 @@ jobs:
     # isn't in the path filter still gets the full check suite. See #1173.
     if: needs.changes.outputs.code == 'true' || github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # go test -race ./... alone takes ~9 min on hosted runners (#1313);
+    # 10 left no headroom and cancelled runs on main and PRs.
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v7
