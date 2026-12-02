@@ -3,7 +3,10 @@ package ports
 import "context"
 
 // ConfigWatcher watches a file for changes and notifies over a channel.
-// Implementations must debounce rapid successive events before signalling.
+// Implementations must debounce rapid successive events before signalling,
+// and must keep signalling after the file is replaced by an atomic rename
+// (the common case: editors and tooling write a temp file and rename it over
+// the target, which changes the inode).
 type ConfigWatcher interface {
 	// Watch watches the file at path and sends on the returned channel each
 	// time a write or create event is detected.  The channel is closed when
