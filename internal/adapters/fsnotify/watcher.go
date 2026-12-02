@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -41,10 +42,29 @@ func NewWatcher(logger *slog.Logger, opts ...ports.ConfigWatcherOption) *Watcher
 // It watches the file at path and sends on the returned channel each time a
 // Write or Create event is detected, after debouncing rapid changes.
 //
+// The watch is placed on both the file and its containing directory, because
+// neither alone is sufficient:
+//
+//   - fsnotify watches an inode, so a watch on the file alone goes permanently
+//     deaf the moment the file is replaced by an atomic rename — which is how
+//     editors, `vibew add` and host-side tooling write vibewarden.yaml. This is
+//     why single-site hot reload appeared not to work at all (#1519). The
+//     directory watch catches the rename-into-place, and the file watch is
+//     re-armed on the new inode.
+//   - a directory watch alone misses writes to a single-file bind mount (the
+//     `./vibewarden.yaml:/etc/vibewarden/vibewarden.yaml` mount in the generated
+//     docker-compose.yml): the directory belongs to the container and never
+//     sees the host's write to the mounted inode. The file watch catches those.
+//
+// Directory events for sibling files are filtered out by name.
+//
 // The returned channel is closed when ctx is cancelled or an unrecoverable
 // error occurs. Watch returns an error only if the watcher cannot be
 // initialised (e.g. the path does not exist).
 func (w *Watcher) Watch(ctx context.Context, path string) (<-chan struct{}, error) {
+	dir := filepath.Dir(path)
+	target := filepath.Base(path)
+
 	fw, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, fmt.Errorf("creating fsnotify watcher: %w", err)
@@ -53,6 +73,11 @@ func (w *Watcher) Watch(ctx context.Context, path string) (<-chan struct{}, erro
 	if err := fw.Add(path); err != nil {
 		_ = fw.Close()
 		return nil, fmt.Errorf("watching config file %q: %w", path, err)
+	}
+
+	if err := fw.Add(dir); err != nil {
+		_ = fw.Close()
+		return nil, fmt.Errorf("watching config directory %q: %w", dir, err)
 	}
 
 	ch := make(chan struct{}, 1)
@@ -96,6 +121,31 @@ func (w *Watcher) Watch(ctx context.Context, path string) (<-chan struct{}, erro
 					return
 				}
 
+				// The watch covers the whole directory, so ignore events for
+				// sibling files (editor swap files, dotfiles, bundles).
+				if filepath.Base(event.Name) != target {
+					continue
+				}
+
+				// The target was replaced or removed, so the watch on the old
+				// inode is stale. Re-arm it on whatever is at the path now so
+				// later in-place writes are still observed. Best effort: the
+				// file is legitimately absent after a Remove, and the pending
+				// directory watch will pick up its recreation.
+				if event.Has(fsnotify.Create) || event.Has(fsnotify.Rename) || event.Has(fsnotify.Remove) {
+					if addErr := fw.Add(path); addErr != nil {
+						w.logger.Debug("could not re-arm config file watch",
+							slog.String("path", path),
+							slog.String("error", addErr.Error()),
+						)
+					}
+				}
+
+				// Create covers rename-into-place; Write covers in-place edits.
+				// Remove and Rename of the target are deliberately not treated
+				// as changes: the file is absent at that instant and a reload
+				// would only fail. The Create that completes the replacement
+				// triggers the reload instead.
 				if event.Has(fsnotify.Write) || event.Has(fsnotify.Create) {
 					w.logger.Debug("config file change detected, starting debounce timer",
 						slog.String("path", event.Name),

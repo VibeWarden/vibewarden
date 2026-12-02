@@ -277,6 +277,10 @@ func runServe(ctx context.Context, opts serveOptions, extraPlugins ...plugins.Pl
 				slog.String("error", watchErr.Error()),
 			)
 		} else {
+			logger.Info("watching config file for changes",
+				slog.String("path", watchPath),
+				slog.String("debounce", debounce.String()),
+			)
 			go func() {
 				for range ch {
 					logger.Info("config file changed, triggering reload",
