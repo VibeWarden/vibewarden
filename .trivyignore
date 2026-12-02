@@ -11,3 +11,9 @@ CVE-2026-42306
 # spring-core 6.2.11 not yet bundled in any Spring Boot release.
 # Only affects examples/spring-boot, not the VibeWarden binary.
 CVE-2025-41249
+
+# go-jose/v3 3.0.5: JWK RSA parsing DoS (GHSA-mgcc-cww5-fp2q), no fixed release upstream.
+# Transitive only (Caddy, smallstep/certificates, go.step.sm/crypto); VibeWarden never
+# configures acme_server or step provisioners, so no client-supplied JWK reaches v3.
+# Our own JWT code uses go-jose/v4 (patched). Remove when fixed: #1612
+CVE-2026-116587
