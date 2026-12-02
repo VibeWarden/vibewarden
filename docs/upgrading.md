@@ -343,7 +343,25 @@ No config change is required — this takes effect on upgrade, without a
 
 ---
 
-### Observability stack: Grafana 13.3 (v0.23.1)
+### Invalid `Host` rejected with 400; compression ignores request `no-transform` (v0.24.0)
+
+v0.24.0 moves the embedded Caddy to 2.11.9, which changes two request-handling
+behaviours. No config change is required for either.
+
+- **Requests with an invalid or dots-only `Host` header now get `400 Bad Request`**
+  before any route runs. If a script or health check sends a malformed `Host`,
+  update it to send a valid one.
+- **Response compression (`compression.enabled`, default `true`) no longer honours
+  a request's `Cache-Control: no-transform`.** A client that accepts a compressed
+  encoding gets a compressed body even if it asked not to have the response
+  transformed. A `no-transform` on the upstream's *response* is still honoured.
+  Compressed responses and those it declines to compress now always carry
+  `Vary: Accept-Encoding`, so a cache or CDN in front of VibeWarden may now store
+  separate entries per `Accept-Encoding`.
+
+---
+
+### Observability stack: Grafana 13.3 (v0.24.0)
 
 The generated compose file now pins `grafana/grafana:13.3.2`, which carries eighteen
 CVE fixes. This only affects projects running the `observability` profile.
