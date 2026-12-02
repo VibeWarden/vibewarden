@@ -551,6 +551,17 @@ your `vibewarden.yaml` and sibling `vibewarden.production.yaml` must map to a fi
 in the schema. A typo, a removed key, or a rename — such as `docker_compose`
 (the old name) instead of `compose_file` — is reported instead of silently dropped.
 
+The running sidecar is more forgiving: it loads unknown keys leniently for
+forward-compat (ADR-065) but logs a warning at boot naming them, because an
+ignored key means the setting has no effect:
+
+```
+level=WARN msg="unknown config key(s) ignored — check for typos, these settings have no effect" file=/app/vibewarden.yaml keys="[body_size.max_bytes]"
+```
+
+Treat that warning as a real finding — `body_size.max_bytes` is not a key, so the
+body size limit above is still at its default.
+
 **Fix**
 
 Open the offending file and correct the key. The authoritative schema lives in
@@ -560,8 +571,8 @@ annotated `vibewarden.reference.yaml` mirror it. Every `mapstructure:"..."` tag 
 `config.go` is a valid key.
 
 The runtime path (`vibewarden serve`) stays lenient per ADR-065 so existing
-deployments keep running across upgrades — strict rejection only fires at
-validate/deploy time.
+deployments keep running across upgrades — strict *rejection* only fires at
+validate/bundle time, while serve reports the same keys as a boot warning.
 
 ---
 

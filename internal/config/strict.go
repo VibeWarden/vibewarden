@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"reflect"
 	"sort"
@@ -82,34 +83,106 @@ func LoadStrict(configPath, prodConfigPath string) (*Config, error) {
 	return cfg, nil
 }
 
+// UnknownKeys parses file as YAML and returns every top-level or nested key
+// that does not map to a field in the Config schema, as sorted dotted paths
+// (for example []string{"body_size.max_bytes", "tls.dmain"}).
+//
+// It returns a nil slice and a nil error when the file does not exist (parity
+// with viper's non-fatal handling of missing files), when file is empty, or
+// when every key maps cleanly. An error is returned only when the file cannot
+// be read or is not valid YAML.
+//
+// UnknownKeys is the non-fatal counterpart to LoadStrict: the runtime loader
+// used by `vibewarden serve` stays lenient for forward-compat (ADR-065), so
+// serve scans the resolved config file with UnknownKeys and logs a warning
+// instead of refusing to boot. See WarnUnknownKeys.
+func UnknownKeys(file string) ([]string, error) {
+	if file == "" {
+		return nil, nil
+	}
+	keys, err := scanUnknownKeys(file)
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
+// WarnUnknownKeys scans the config file cfg was loaded from and logs a warning
+// listing any keys that do not map to the Config schema. Such keys are silently
+// ignored by the runtime loader, so a typo (for example body_size.max_bytes
+// instead of body_size.max) can otherwise disable a protection without any
+// signal — see issue #1515.
+//
+// This function does not modify cfg and never fails: a config file that cannot
+// be read or parsed is reported as a warning too, because the loader has
+// already succeeded by the time this runs (cfg.SourceFile is empty when the
+// config came entirely from defaults and environment variables, in which case
+// there is nothing to scan).
+func WarnUnknownKeys(cfg *Config, logger *slog.Logger) {
+	if cfg == nil || cfg.SourceFile == "" {
+		return
+	}
+
+	keys, err := UnknownKeys(cfg.SourceFile)
+	if err != nil {
+		logger.Warn("could not scan config for unknown keys",
+			slog.String("file", cfg.SourceFile),
+			slog.String("error", err.Error()),
+		)
+		return
+	}
+	if len(keys) == 0 {
+		return
+	}
+
+	logger.Warn("unknown config key(s) ignored — check for typos, these settings have no effect",
+		slog.String("file", cfg.SourceFile),
+		slog.Any("keys", keys),
+	)
+}
+
 // checkUnknownKeys parses file as YAML and reports any top-level or nested key
-// that does not map to a field in *Config. It returns nil when the file does
-// not exist (parity with viper's non-fatal handling of missing files) or when
-// every key maps cleanly.
+// that does not map to a field in *Config as an *UnknownKeyError. It returns
+// nil when the file does not exist (parity with viper's non-fatal handling of
+// missing files) or when every key maps cleanly.
 func checkUnknownKeys(file string) error {
-	data, err := os.ReadFile(file) //nolint:gosec // file is a config path supplied by the caller (vibew validate / deploy)
+	keys, err := scanUnknownKeys(file)
+	if err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return &UnknownKeyError{File: file, Keys: keys}
+}
+
+// scanUnknownKeys is the shared implementation behind UnknownKeys and
+// checkUnknownKeys. It returns the sorted dotted paths of every key in file
+// that has no counterpart in the Config schema.
+func scanUnknownKeys(file string) ([]string, error) {
+	data, err := os.ReadFile(file) //nolint:gosec // file is a config path supplied by the caller (vibew validate / serve)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil
+			return nil, nil
 		}
-		return fmt.Errorf("reading config %s: %w", file, err)
+		return nil, fmt.Errorf("reading config %s: %w", file, err)
 	}
 
 	var tree map[string]any
 	if err := yaml.Unmarshal(data, &tree); err != nil {
-		return fmt.Errorf("parsing config %s: %w", file, err)
+		return nil, fmt.Errorf("parsing config %s: %w", file, err)
 	}
 	if len(tree) == 0 {
-		return nil
+		return nil, nil
 	}
 
 	var unknown []string
 	walkUnknownKeys(tree, reflect.TypeOf(Config{}), "", &unknown)
 	if len(unknown) == 0 {
-		return nil
+		return nil, nil
 	}
 	sort.Strings(unknown)
-	return &UnknownKeyError{File: file, Keys: unknown}
+	return unknown, nil
 }
 
 // walkUnknownKeys recursively compares the YAML tree against the schema type.
