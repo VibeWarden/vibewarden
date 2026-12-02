@@ -200,6 +200,16 @@
 
   const returnTo = safeReturnTo(params.get('return_to'));
 
+  // SESSION_ALREADY_AVAILABLE is the Kratos error id for "you are already
+  // logged in". It is both the id in a rejected response body and the message
+  // of the Error thrown out of startFreshFlow, so callers can react to either.
+  const SESSION_ALREADY_AVAILABLE = 'session_already_available';
+
+  // goToReturnTo leaves the page for the destination the user was headed to.
+  function goToReturnTo() {
+    window.location.href = returnTo;
+  }
+
   function showError(msg) {
     const box = document.getElementById('error-box');
     box.textContent = msg;
@@ -235,21 +245,29 @@
   // always null. Content-negotiate JSON instead — Kratos then returns the flow
   // body itself — and fall back to the final URL of a followed redirect if
   // something in front of Kratos ignores the Accept header.
+  //
+  // A browser that already carries a valid session gets neither: Kratos answers
+  // 400 session_already_available, a body with no `ui` section and no ?flow=
+  // redirect to recover from. That is not a failure, so it is rethrown as its
+  // own signal for callers to send the user on to return_to (#1549).
   async function startFreshFlow() {
     const initRes = await fetch(
       kratosBase + '/self-service/login/browser?return_to=' + encodeURIComponent(returnTo),
       { headers: { Accept: 'application/json' }, credentials: 'include' }
     );
 
-    let flow = null;
-    if (initRes.ok) {
-      try {
-        const body = await initRes.json();
-        if (body && body.ui) flow = body;
-      } catch (_) {
-        flow = null;
-      }
+    let body = null;
+    try {
+      body = await initRes.json();
+    } catch (_) {
+      body = null;
     }
+    if (errorID(body) === SESSION_ALREADY_AVAILABLE) {
+      throw new Error(SESSION_ALREADY_AVAILABLE);
+    }
+
+    let flow = null;
+    if (initRes.ok && body && body.ui) flow = body;
     if (!flow) {
       const m = String(initRes.url || '').match(/[?&]flow=([^&]+)/);
       if (!m) throw new Error('no_flow_id');
@@ -279,7 +297,13 @@
     let flow;
     try {
       flow = await currentFlow();
-    } catch (_) {
+    } catch (err) {
+      // Already signed in: the login page has nothing to do, so continue to
+      // the destination instead of showing an error the user cannot clear.
+      if (err && err.message === SESSION_ALREADY_AVAILABLE) {
+        goToReturnTo();
+        return;
+      }
       showError('Could not start login session. Please try again.');
       return;
     }
@@ -377,12 +401,20 @@
         return;
       }
       const body = await res.json().catch(() => null);
+      if (errorID(body) === SESSION_ALREADY_AVAILABLE) {
+        goToReturnTo();
+        return;
+      }
       if (!retried && isStaleFlow(res, body)) {
         await submitOIDC(provider, true);
         return;
       }
       applyFlow(body);
-    } catch (_) {
+    } catch (err) {
+      if (err && err.message === SESSION_ALREADY_AVAILABLE) {
+        goToReturnTo();
+        return;
+      }
       showError('Social login failed. Please try again.');
     }
   }
@@ -424,6 +456,14 @@
 
     const body = await res.json().catch(() => null);
 
+    // A session that appeared in another tab while this page sat open makes
+    // Kratos refuse the submit with session_already_available. The user is
+    // logged in, so follow through instead of blaming the credentials.
+    if (errorID(body) === SESSION_ALREADY_AVAILABLE) {
+      goToReturnTo();
+      return;
+    }
+
     if (!retried && isStaleFlow(res, body)) {
       await submitPassword(credentials, true);
       return;
@@ -447,6 +487,10 @@
         password: form.password.value,
       }, false);
     } catch (err) {
+      if (err && err.message === SESSION_ALREADY_AVAILABLE) {
+        goToReturnTo();
+        return;
+      }
       if (err && (err.message === 'no_flow_id' || err.message === 'fetch_flow_failed')) {
         showError('Could not start login session. Please try again.');
         return;

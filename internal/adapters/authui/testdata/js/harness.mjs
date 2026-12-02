@@ -238,6 +238,10 @@ function followedRedirectResponse(finalURL) {
 //   - a flow past its lifespan answers 410 Gone with self_service_flow_expired;
 //   - creating a flow rotates the anti-CSRF cookie, so tokens minted by any
 //     earlier flow are rejected with security_csrf_violation.
+//
+// Set sessionActive to model a browser that already carries a valid session
+// (#1549): Kratos then refuses to create or accept a login/registration flow
+// with 400 session_already_available.
 export function fakeKratos(kind) {
   const k = {
     kind,
@@ -247,6 +251,7 @@ export function fakeKratos(kind) {
     gets: [],
     inits: 0,
     posts: [],
+    sessionActive: false,
     // success builds the response for an accepted submit; overridable per test.
     success: () => jsonResponse(200, { session: { id: 'session-1' } }),
     session: {
@@ -286,6 +291,15 @@ export function fakeKratos(kind) {
     }
 
     if (path === '/self-service/' + kind + '/browser') {
+      // A browser that is already logged in gets no flow at all: the response
+      // carries an error envelope with neither a `ui` section nor a ?flow=
+      // redirect to recover from.
+      if (k.sessionActive) {
+        k.inits += 1;
+        return jsonResponse(400, {
+          error: { id: 'session_already_available', code: 400, message: 'you are already logged in' },
+        });
+      }
       // The flow is created server-side regardless of how the caller treats the
       // redirect, exactly as in production.
       k.inits += 1;
@@ -318,6 +332,11 @@ export function fakeKratos(kind) {
       const flowID = u.searchParams.get('flow');
       const body = JSON.parse(opts.body || '{}');
       k.posts.push({ flowID, body });
+      if (k.sessionActive) {
+        return jsonResponse(400, {
+          error: { id: 'session_already_available', code: 400, message: 'you are already logged in' },
+        });
+      }
       if (!k.flows.has(flowID)) {
         return jsonResponse(410, { error: { id: 'self_service_flow_expired', message: 'flow expired' } });
       }
