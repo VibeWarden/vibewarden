@@ -343,6 +343,48 @@ No config change is required — this takes effect on upgrade, without a
 
 ---
 
+### Generated credentials are reused across runs; `vibew down -v` deletes them (v0.24.0)
+
+Up to v0.23.0, every `vibew dev`, `vibew generate` and `vibew obs up` wrote fresh
+random credentials to `.vibewarden/generated/.credentials` (ADR-009 requirement 2).
+The `kratos-db` volume survives across runs and Postgres only honours
+`POSTGRES_PASSWORD` when it initialises an *empty* volume, so the second run in any
+project left `kratos-migrate` unable to authenticate and `vibew dev` stalled for
+minutes. Since v0.24.0 credentials are generated **once per project** and reused;
+only missing or empty values are filled in (ADR-115).
+
+!!! warning "One `vibew down -v --yes` is required if your project is already stuck"
+    Projects whose `kratos-db` volume holds a password from a pre-v0.24.0 run are
+    **not** auto-repaired: the now-reused `.credentials` is still the wrong password
+    for that volume. Run this once after upgrading (it destroys local auth data —
+    users and sessions):
+
+    ```bash
+    vibew down -v --yes
+    vibew dev
+    ```
+
+    From then on repeated `vibew dev` keeps your local users and sessions.
+
+Two other changes come with it, neither requiring a config change:
+
+- **`vibew generate --rotate-credentials` / `vibew dev --rotate-credentials`** force
+  fresh values on demand. Both warn that `vibew down -v --yes` is then required
+  before the next start.
+- **`vibew down -v` (and `vibew dev --rebuild --volumes`) now also delete
+  `.vibewarden/generated/.credentials` and `.vibewarden/generated/.env`**, so the
+  credentials and the volume they unlock are destroyed together. `vibew secret get`
+  finds nothing until the next `vibew dev` or `vibew generate`. Nothing is deleted
+  in a directory with no generated compose file.
+
+`vibew bundle` is unchanged: it writes into a fresh `.vibewarden/bundle/`, so each
+bundle still carries newly generated credentials. A remote host that preserves its
+Postgres volume across deploys can still hit the same mismatch — copy the
+`POSTGRES_PASSWORD` line from the host's existing `.credentials` into the new bundle
+before deploying, or remove the volume there.
+
+---
+
 ### Invalid `Host` rejected with 400; compression ignores request `no-transform` (v0.24.0)
 
 v0.24.0 moves the embedded Caddy to 2.11.9, which changes two request-handling

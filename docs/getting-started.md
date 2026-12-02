@@ -422,6 +422,30 @@ To also remove named volumes and destroy persisted state, pass `-v`:
 vibew down -v
 ```
 
+`-v` also deletes `.vibewarden/generated/.credentials` and
+`.vibewarden/generated/.env`, so the credentials and the volume they unlock are
+destroyed together and the next `vibew dev` starts from one consistent state.
+Every local Kratos identity and session is lost, and `vibew secret get` finds
+nothing until the next `vibew dev` or `vibew generate`.
+
+### Generated credentials are created once per project
+
+`vibew dev` and `vibew generate` write `.vibewarden/generated/.credentials` on the
+first run and **reuse** it on every later run, filling in only values that are
+missing or empty. That is what keeps the `kratos-db` volume readable — Postgres
+only honours `POSTGRES_PASSWORD` when it initialises an empty volume, so a
+password that changed between runs would lock you out of your own local users.
+
+To replace all five values on purpose:
+
+```bash
+vibew generate --rotate-credentials   # or: vibew dev --rotate-credentials
+```
+
+Both commands warn that the `kratos-db` volume still holds the previous password.
+Run `vibew down -v --yes` before the next start, which destroys local auth data
+(users, sessions).
+
 ---
 
 ## What just happened

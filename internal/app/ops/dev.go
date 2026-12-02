@@ -61,6 +61,7 @@ type DevService struct {
 	imageChecker   ports.DockerImageChecker // optional; nil disables pre-flight image check
 	imageInspector ports.ImageInspector     // optional; nil disables project-root identity check
 	imageRemover   ports.DockerImageRemover // optional; nil disables image removal on --rebuild
+	credRotator    ports.CredentialRotator  // optional; nil makes --rotate-credentials an error
 }
 
 // NewDevService creates a new DevService without config generation or file watching.
@@ -110,6 +111,15 @@ func (s *DevService) WithImageRemover(remover ports.DockerImageRemover) *DevServ
 	return s
 }
 
+// WithCredentialRotator attaches a ports.CredentialRotator to the DevService.
+// When set, Run honours DevOptions.RotateCredentials by rotating exactly once
+// before any config generation. When nil, passing the flag is an error rather
+// than a silent no-op.
+func (s *DevService) WithCredentialRotator(rotator ports.CredentialRotator) *DevService {
+	s.credRotator = rotator
+	return s
+}
+
 // DevOptions holds options for the dev command.
 type DevOptions struct {
 	// Watch enables file-system watching of vibewarden.yaml.  When true,
@@ -144,6 +154,13 @@ type DevOptions struct {
 	// path; passing the flag itself is the affirmative opt-in (no second
 	// interactive prompt).
 	RebuildVolumes bool
+
+	// RotateCredentials forces a fresh set of generated credentials before the
+	// stack is started. It is the explicit opt-in out of the reuse behaviour
+	// introduced by ADR-115; passing the flag is itself the affirmative
+	// confirmation (no interactive prompt, so non-interactive use still works).
+	// Rotation happens exactly once per Run, never inside the watch loop.
+	RotateCredentials bool
 }
 
 // Run generates runtime config files (when a generator is configured), then
@@ -162,6 +179,14 @@ func (s *DevService) Run(ctx context.Context, cfg *config.Config, opts DevOption
 		fmt.Fprintln(out, "publicly reachable server. Local dev will use self-signed certificates instead.")
 		fmt.Fprintln(out, "Set tls.provider: self-signed to suppress this warning.")
 		fmt.Fprintln(out, "")
+	}
+
+	// Credential rotation is a one-shot pre-step, deliberately performed here
+	// and not inside resolveComposeFile or watchLoop: those regenerate on every
+	// config save, so a rotation that lived inside generation would rotate once
+	// per keystroke-save and reproduce the stale-volume bug ADR-115 fixes.
+	if err := s.rotateCredentialsOnce(ctx, opts, out); err != nil {
+		return err
 	}
 
 	// Determine the compose file path to use.
@@ -221,6 +246,51 @@ func (s *DevService) Run(ctx context.Context, cfg *config.Config, opts DevOption
 
 	if opts.Watch && s.watcher != nil {
 		return s.watchLoop(ctx, cfg, opts, composeFile, out)
+	}
+	return nil
+}
+
+// ErrNoCredentialRotator is returned when DevOptions.RotateCredentials is set
+// but no ports.CredentialRotator was wired into the DevService. Ignoring the
+// flag would leave the old credentials in place while telling the user they
+// were replaced.
+var ErrNoCredentialRotator = errors.New("--rotate-credentials requires a credential rotator")
+
+// CredentialRotationWarning renders the block printed before generated
+// credentials are replaced. outputDir is the generated-files directory holding
+// the .credentials file; when empty the default generated directory is used.
+//
+// Every command in the block is runnable as written — no bracketed templates
+// and no placeholders. The recovery command and the data-loss wording are
+// shared with the kratos-migrate diagnostic (#1436) so the two cannot drift.
+func CredentialRotationWarning(outputDir string) string {
+	if outputDir == "" {
+		outputDir = generatedOutputDir
+	}
+	credPath := filepath.ToSlash(filepath.Join(outputDir, ".credentials"))
+	return "Rotating credentials: all values in " + credPath + " are being replaced.\n" +
+		"\n" +
+		"  The kratos-db volume still holds the previous Postgres password, so Kratos\n" +
+		"  migration will fail until the volume is removed. Run this before the next\n" +
+		"  start (" + kratosDataLossWarning + "):\n" +
+		"\n" +
+		"    " + kratosRecoveryCommand + "\n"
+}
+
+// rotateCredentialsOnce performs the single credential rotation requested by
+// opts.RotateCredentials and is a no-op when the flag is unset. It is called
+// once from Run, before any generation, and never from watchLoop.
+func (s *DevService) rotateCredentialsOnce(ctx context.Context, opts DevOptions, out io.Writer) error {
+	if !opts.RotateCredentials {
+		return nil
+	}
+	if s.credRotator == nil {
+		return ErrNoCredentialRotator
+	}
+
+	fmt.Fprintln(out, CredentialRotationWarning(generatedOutputDir))
+	if err := s.credRotator.RotateCredentials(ctx, generatedOutputDir); err != nil {
+		return fmt.Errorf("rotating credentials: %w", err)
 	}
 	return nil
 }

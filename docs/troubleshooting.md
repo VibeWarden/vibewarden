@@ -756,12 +756,28 @@ vibew dev
 
 ### Kratos database migration failed — credential mismatch
 
-`vibew dev` regenerates `.credentials`/`.env` with fresh random secrets on every run
-(ADR-009), but the `kratos-db` volume survives across runs and Postgres only honours
-`POSTGRES_PASSWORD` when it initialises an empty volume. Once the volume holds data
-from an earlier run, `kratos-migrate` cannot authenticate, `docker compose up` fails on
-the `service_completed_successfully` dependency, and neither `kratos` nor the sidecar
-ever leaves the `Created` state.
+The `kratos-db` volume survives across runs and Postgres only honours
+`POSTGRES_PASSWORD` when it initialises an **empty** volume. If the password in
+`.vibewarden/generated/.credentials` no longer matches the one the volume was created
+with, `kratos-migrate` cannot authenticate, `docker compose up` fails on the
+`service_completed_successfully` dependency, and neither `kratos` nor the sidecar ever
+leaves the `Created` state.
+
+!!! info "Repeated `vibew dev` no longer causes this (v0.24.0+)"
+    Up to v0.23.0, every `vibew dev`, `vibew generate` and `vibew obs up` wrote fresh
+    random credentials (ADR-009 requirement 2), so the *second* run in any project hit
+    this failure. Since v0.24.0 credentials are generated once per project and reused
+    (ADR-115), so plain iteration is safe. If your project is still in the broken
+    state from an earlier version, run `vibew down -v --yes` once.
+
+What can still cause a mismatch:
+
+- `vibew generate --rotate-credentials` or `vibew dev --rotate-credentials` — the
+  deliberate opt-in; both commands warn that `vibew down -v --yes` is required before
+  the next start.
+- `.credentials` was deleted, replaced or copied in from another project while the
+  `kratos-db` volume was kept.
+- The volume was created by a different project that shares the Compose project name.
 
 `vibew dev` detects this and prints:
 
@@ -769,8 +785,10 @@ ever leaves the `Created` state.
 Kratos database migration failed -- credential mismatch.
 
   The kratos-db volume was created by an earlier run and still holds that run's
-  Postgres password. vibew regenerates .credentials/.env on every `vibew dev`, so
-  the new password no longer matches the data already in the volume.
+  Postgres password, which no longer matches .credentials/.env. Since ADR-115
+  vibew reuses .credentials across runs, so this means the credentials were
+  rotated (`--rotate-credentials`), deleted or replaced while the volume
+  survived.
 
 Recovery (this destroys local auth data: users, sessions):
 
@@ -786,8 +804,10 @@ that is already stuck, so you do not have to re-run `vibew dev` to get the diagn
 
 !!! warning "Data loss"
     Both recovery commands delete the `kratos-db` volume. Every local Kratos identity
-    and session is destroyed. This is a development-only recovery path — never run it
-    against a production stack.
+    and session is destroyed. They also delete `.vibewarden/generated/.credentials`
+    and `.vibewarden/generated/.env`, so the next `vibew dev` generates a full fresh
+    set against the empty volume — and `vibew secret get` finds nothing until then.
+    This is a development-only recovery path — never run it against a production stack.
 
 The check is scoped to vibew-managed Kratos stacks (`auth.mode: kratos`,
 `kratos.external: false`, no `database.external_url`). Any other `kratos-migrate`

@@ -29,6 +29,11 @@ func NewStore() *Store {
 
 // Write persists credentials to .credentials in dotenv format.
 // The file is created with mode 0600 (owner read/write only).
+//
+// Write always rewrites the whole file, which also normalises a legacy file
+// that still carries the deprecated OPENBAO_DEV_ROOT_TOKEN key to
+// OPENBAO_ROOT_TOKEN. Callers resolve which values to persist — since ADR-115
+// the generate service reuses existing values instead of replacing them.
 func (s *Store) Write(_ context.Context, creds *generate.GeneratedCredentials, outputDir string) error {
 	if err := os.MkdirAll(outputDir, permDir); err != nil {
 		return fmt.Errorf("creating output directory: %w", err)
@@ -37,7 +42,9 @@ func (s *Store) Write(_ context.Context, creds *generate.GeneratedCredentials, o
 	path := filepath.Join(outputDir, credentialsFileName)
 
 	content := fmt.Sprintf(`# Generated credentials — do not commit to version control.
-# Re-run 'vibewarden generate' to regenerate with fresh values.
+# Reused across runs: 'vibew generate' and 'vibew dev' keep these values and only
+# fill in missing ones. Run 'vibew generate --rotate-credentials' to replace them
+# all; that requires 'vibew down -v --yes' before the next start.
 # Mode: 0600 (owner read/write only)
 
 POSTGRES_PASSWORD=%s

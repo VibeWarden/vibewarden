@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"strings"
 
 	"github.com/vibewarden/vibewarden/internal/config"
 	"github.com/vibewarden/vibewarden/internal/ports"
@@ -17,7 +18,9 @@ import (
 // ADR-100 / #1219. The sequence:
 //
 //  1. Print "Stopping stack..." and call compose.Down on the generated
-//     docker-compose.yml. Volumes are removed when opts.RebuildVolumes is true.
+//     docker-compose.yml. Volumes are removed when opts.RebuildVolumes is true,
+//     in which case the generated .credentials and .env are deleted with them
+//     (ADR-115) and s.Run regenerates both.
 //     Failure aborts before any destructive image step.
 //  2. If cfg.App.Image is user-managed (not vibew-derived) OR cfg.App.Build is
 //     non-empty (compose builds the image itself), print the INFO skip line and
@@ -68,6 +71,22 @@ func (s *DevService) Rebuild(
 	})
 	if err != nil {
 		return fmt.Errorf("stopping stack: %w", err)
+	}
+
+	// Removing the volumes invalidates the credentials that match them, so the
+	// two are destroyed together — identical to `vibew down -v` (ADR-115).
+	// s.Run below regenerates both files, so no missing-credentials state is
+	// ever observable by the user.
+	if opts.RebuildVolumes {
+		deleted, rmErr := removeGeneratedCredentialFiles()
+		switch {
+		case rmErr != nil:
+			slog.Warn("could not delete generated credential files after volume removal",
+				"error", rmErr)
+		case len(deleted) > 0:
+			fmt.Fprintf(out, "Deleted %s (volumes removed); fresh credentials will be generated.\n",
+				strings.Join(deleted, " and "))
+		}
 	}
 
 	// Step 2 — skip path when the image is user-managed or compose builds it.
