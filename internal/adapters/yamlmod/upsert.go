@@ -120,7 +120,7 @@ func UpsertFields(
 
 	preserveBlankLines(src, root)
 
-	if err := writeDoc(path, &doc); err != nil {
+	if err := writeDoc(path, &doc, src); err != nil {
 		return scaffold.Diff{}, err
 	}
 
@@ -129,10 +129,10 @@ func UpsertFields(
 
 // writeDoc marshals doc and writes the result to path atomically. It
 // preserves document-level head and foot comments (which is where yaml.v3
-// attaches trailing commented-out stanzas) and writes with vibew's canonical
-// 2-space indentation.
-func writeDoc(path string, doc *yaml.Node) error {
-	data, err := encodeDoc(doc)
+// attaches trailing commented-out stanzas) and writes with the indentation of
+// src, the bytes doc was parsed from (nil for a new file: 2 spaces).
+func writeDoc(path string, doc *yaml.Node, src []byte) error {
+	data, err := encodeDoc(doc, src)
 	if err != nil {
 		return err
 	}

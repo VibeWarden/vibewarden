@@ -20,22 +20,83 @@ func writeTempYAML(t *testing.T, content string) string {
 	return path
 }
 
-// TestEncodeDoc_UsesTwoSpaceIndent asserts that the write-back path never
-// reformats a 2-space config into yaml.v3's default 4-space indentation.
-func TestEncodeDoc_UsesTwoSpaceIndent(t *testing.T) {
-	src := "server:\n  host: \"0.0.0.0\"\n  port: 8443\nupstream:\n  port: 3000\n"
-
-	var doc yaml.Node
-	if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
-		t.Fatalf("unmarshal: %v", err)
+// TestEncodeDoc_PreservesSourceIndent asserts that the write-back path keeps
+// the indentation the file already used, rather than imposing one width.
+// yaml.v3's encoder defaults to 4, which reformats the 2-space configs vibew
+// itself emits (#1537); pinning it to 2 instead just moved the damage onto
+// every hand-written config that is not 2-space.
+func TestEncodeDoc_PreservesSourceIndent(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "two-space config is untouched",
+			src:  "server:\n  host: \"0.0.0.0\"\n  port: 8443\nupstream:\n  port: 3000\n",
+		},
+		{
+			name: "four-space config is untouched",
+			src:  "server:\n    host: \"0.0.0.0\"\n    port: 8443\nupstream:\n    port: 3000\n",
+		},
+		{
+			name: "three-space config is untouched",
+			src:  "server:\n   host: \"0.0.0.0\"\n   port: 8443\n",
+		},
+		{
+			name: "deep nesting keeps the step width",
+			src:  "a:\n    b:\n        c: 1\n",
+		},
+		{
+			name: "flat document has nothing to reindent",
+			src:  "a: 1\nb: 2\n",
+		},
 	}
 
-	out, err := encodeDoc(&doc)
-	if err != nil {
-		t.Fatalf("encodeDoc: %v", err)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var doc yaml.Node
+			if err := yaml.Unmarshal([]byte(tt.src), &doc); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+
+			out, err := encodeDoc(&doc, []byte(tt.src))
+			if err != nil {
+				t.Fatalf("encodeDoc: %v", err)
+			}
+			if string(out) != tt.src {
+				t.Errorf("encodeDoc reindented the document\n--- want ---\n%q\n--- got ---\n%q", tt.src, string(out))
+			}
+		})
 	}
-	if string(out) != src {
-		t.Errorf("encodeDoc reformatted the document\n--- want ---\n%s\n--- got ---\n%s", src, out)
+}
+
+// TestDetectIndent is the unit table for the width that drives encodeDoc.
+func TestDetectIndent(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"empty source falls back to the default", "", 2},
+		{"nil-equivalent whitespace falls back", "\n\n", 2},
+		{"flat document falls back", "a: 1\nb: 2\n", 2},
+		{"two spaces", "a:\n  b: 1\n", 2},
+		{"four spaces", "a:\n    b: 1\n", 4},
+		{"narrowest nesting step wins", "a:\n    b:\n        c: 1\nd:\n  e: 1\n", 2},
+		{"indented comments are ignored", "a:\n      # note\n    b: 1\n", 4},
+		{"sequence items are used only without nested keys", "a:\n  - one\n  - two\n", 2},
+		{"nested mapping keys outrank sequence items", "a:\n  - one\nb:\n    c: 1\n", 4},
+		{"prose in a block scalar is not structure", "a: |\n    Note that this is prose.\nb:\n  c: 1\n", 2},
+		{"implausibly wide indent falls back", "a:\n             b: 1\n", 2},
+		{"tab indentation falls back", "a:\n\tb: 1\n", 2},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := detectIndent([]byte(tt.src)); got != tt.want {
+				t.Errorf("detectIndent(%q) = %d, want %d", tt.src, got, tt.want)
+			}
+		})
 	}
 }
 
@@ -83,7 +144,7 @@ func TestPreserveBlankLines(t *testing.T) {
 			}
 			preserveBlankLines([]byte(tt.src), doc.Content[0])
 
-			out, err := encodeDoc(&doc)
+			out, err := encodeDoc(&doc, []byte(tt.src))
 			if err != nil {
 				t.Fatalf("encodeDoc: %v", err)
 			}
@@ -114,7 +175,7 @@ func TestPreserveBlankLines_SeparatesAppendedSection(t *testing.T) {
 
 	preserveBlankLines([]byte(src), root)
 
-	out, err := encodeDoc(&doc)
+	out, err := encodeDoc(&doc, []byte(src))
 	if err != nil {
 		t.Fatalf("encodeDoc: %v", err)
 	}
@@ -125,8 +186,8 @@ func TestPreserveBlankLines_SeparatesAppendedSection(t *testing.T) {
 }
 
 // TestEncodeDoc_KeepsBlockScalarWhitespace asserts that the blank-line
-// whitespace trim never touches a document containing a literal block scalar,
-// where a whitespace-only line can be significant content.
+// whitespace trim leaves a block scalar's own content alone, where a
+// whitespace-only line is significant.
 func TestEncodeDoc_KeepsBlockScalarWhitespace(t *testing.T) {
 	src := "script: |\n  line one\n   \n  line two\n"
 
@@ -134,16 +195,108 @@ func TestEncodeDoc_KeepsBlockScalarWhitespace(t *testing.T) {
 	if err := yaml.Unmarshal([]byte(src), &doc); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if !hasBlockScalar(&doc) {
-		t.Fatal("hasBlockScalar should detect the literal scalar")
-	}
 
-	out, err := encodeDoc(&doc)
+	out, err := encodeDoc(&doc, []byte(src))
 	if err != nil {
 		t.Fatalf("encodeDoc: %v", err)
 	}
 	if strings.Contains(string(out), "line one\n\nline two") {
 		t.Errorf("block scalar content was altered\n--- got ---\n%q", string(out))
+	}
+}
+
+// TestBlockScalarLines pins the span the whitespace trim is exempt from.
+//
+// The first fix for #1537 skipped the trim for any document that contained a
+// block scalar anywhere, which left yaml.v3's indented separator lines — pure
+// trailing whitespace — in the rest of the user's config. The exemption is
+// scoped to the scalar's own content instead.
+func TestBlockScalarLines(t *testing.T) {
+	tests := []struct {
+		name string
+		src  string
+		want []int // 0-based indices expected to be protected
+	}{
+		{
+			name: "literal content is protected",
+			src:  "script: |\n  one\n   \n  two\nnext: 1",
+			want: []int{1, 2, 3},
+		},
+		{
+			name: "lines outside the span are not",
+			src:  "a:\n  script: |\n    one\n   \n  b: 1\nc: 2",
+			want: []int{2},
+		},
+		{
+			name: "folded scalar with chomping and indent indicator",
+			src:  "note: >-2\n  one\n  two\nafter: 1",
+			want: []int{1, 2},
+		},
+		{
+			name: "keep chomping protects trailing blanks",
+			src:  "script: |+\n  one\n   \nafter: 1",
+			want: []int{1, 2},
+		},
+		{
+			name: "strip chomping releases trailing blanks",
+			src:  "script: |-\n  one\n   \nafter: 1",
+			want: []int{1},
+		},
+		{
+			name: "sequence item block scalar",
+			src:  "steps:\n  - |\n      one\n     \n      two\n  - three",
+			want: []int{2, 3, 4},
+		},
+		{
+			name: "trailing blanks after a clipped block are released",
+			src:  "script: |\n  one\n   \nafter: 1",
+			want: []int{1},
+		},
+		{
+			name: "a value that merely ends in a pipe is not an indicator",
+			src:  "cmd: \"a|\"\n   \nafter: 1",
+			want: nil,
+		},
+		{
+			name: "document separator is not an indicator",
+			src:  "---\n   \na: 1",
+			want: nil,
+		},
+		{
+			name: "no block scalar at all",
+			src:  "a: 1\n   \nb: 2",
+			want: nil,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			lines := strings.Split(tt.src, "\n")
+			got := blockScalarLines(lines)
+
+			want := make([]bool, len(lines))
+			for _, i := range tt.want {
+				want[i] = true
+			}
+			for i := range lines {
+				if got[i] != want[i] {
+					t.Errorf("line %d (%q) protected = %v, want %v\n--- src ---\n%q",
+						i, lines[i], got[i], want[i], tt.src)
+				}
+			}
+		})
+	}
+}
+
+// TestTrimBlankLineWhitespace_ScopedToBlockScalar is the end of the same
+// finding at the level encodeDoc uses: a separator line outside the block
+// scalar must come out clean even though the document contains one.
+func TestTrimBlankLineWhitespace_ScopedToBlockScalar(t *testing.T) {
+	src := "a:\n  script: |\n    one\n   \n    two\n   \n  b: 1\n   \nc: 2\n"
+	want := "a:\n  script: |\n    one\n   \n    two\n\n  b: 1\n\nc: 2\n"
+
+	if got := string(trimBlankLineWhitespace([]byte(src))); got != want {
+		t.Errorf("trimBlankLineWhitespace\n--- want ---\n%q\n--- got ---\n%q", want, got)
 	}
 }
 
@@ -169,7 +322,7 @@ func TestReadDoc_PreservesTrailingCommentBlock(t *testing.T) {
 	}
 	preserveBlankLines(data, doc.Content[0])
 
-	out, err := encodeDoc(doc)
+	out, err := encodeDoc(doc, data)
 	if err != nil {
 		t.Fatalf("encodeDoc: %v", err)
 	}

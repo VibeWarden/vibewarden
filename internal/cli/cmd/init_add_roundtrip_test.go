@@ -175,6 +175,64 @@ func TestInitThenAddAuth_IsIdempotentOnFormatting(t *testing.T) {
 	}
 }
 
+// TestAddOnFourSpaceConfig_KeepsTheUsersIndentation is the other half of
+// issue #1537, item 1. The first fix pinned the encoder to 2 spaces because
+// that is what `vibew init` emits — which meant `vibew add` reindented every
+// hand-written config that uses a different width, trading one whole-file
+// rewrite for another. The write-back must adopt the indentation of the file
+// it was given.
+func TestAddOnFourSpaceConfig_KeepsTheUsersIndentation(t *testing.T) {
+	const fourSpace = `name: "fourspaceapp"
+
+server:
+    host: "0.0.0.0"
+    port: 8443
+
+upstream:
+    host: "127.0.0.1"
+    port: 3000
+
+tls:
+    enabled: false
+`
+
+	dir := scaffoldTestDir(t, false)
+	path := filepath.Join(dir, "vibewarden.yaml")
+	if err := os.WriteFile(path, []byte(fourSpace), 0o600); err != nil {
+		t.Fatalf("writing fixture: %v", err)
+	}
+
+	if _, err := runAddCmd(t, dir, "metrics"); err != nil {
+		t.Fatalf("add metrics: %v", err)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading back: %v", err)
+	}
+	got := string(data)
+
+	for _, line := range insertedLines(t, fourSpace, got) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "metrics:") &&
+			!strings.HasPrefix(trimmed, "enabled:") &&
+			!strings.HasPrefix(trimmed, "path:") {
+			t.Errorf("add metrics rewrote an unrelated line as %q\n\n--- got ---\n%s", line, got)
+		}
+	}
+
+	// The appended block must follow the file's own width, not vibew's.
+	if !strings.Contains(got, "metrics:\n    enabled: true") {
+		t.Errorf("appended block does not use the file's 4-space indentation\n\n--- got ---\n%s", got)
+	}
+	if strings.Contains(got, "\n  port: 8443") {
+		t.Errorf("existing keys were reindented to 2 spaces\n\n--- got ---\n%s", got)
+	}
+}
+
 // TestInitCmd_NameFlag_EchoesEffectiveName is issue #1537, item 2:
 // `vibew init --name smokeapp` used to print `Project "app" created!` (the
 // directory name) while writing `name: "smokeapp"` to vibewarden.yaml. The

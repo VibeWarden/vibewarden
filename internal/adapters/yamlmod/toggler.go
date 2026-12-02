@@ -135,7 +135,7 @@ func (t *Toggler) EnableFeature(_ context.Context, path string, feature scaffold
 
 	preserveBlankLines(src, root)
 
-	if err := writeDoc(path, doc); err != nil {
+	if err := writeDoc(path, doc, src); err != nil {
 		return scaffold.Diff{}, err
 	}
 	return builder.Build(path), nil

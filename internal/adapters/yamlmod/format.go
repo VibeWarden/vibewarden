@@ -8,20 +8,28 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// yamlIndent is the indentation width used when writing YAML back to disk.
-// yaml.v3's default encoder indent is 4, which silently reformats every
-// vibew-emitted config (they are written with 2). Pinning it to 2 keeps
-// `vibew add <feature>` from rewriting lines it did not touch.
-const yamlIndent = 2
+// defaultYAMLIndent is the indentation width used when the source file's own
+// indentation cannot be determined — a new file, or a document with no nesting
+// to measure. yaml.v3's default encoder indent is 4, which silently reformats
+// every vibew-emitted config (they are written with 2).
+const defaultYAMLIndent = 2
 
-// encodeDoc marshals a document node with vibew's canonical indentation.
+// maxDetectedIndent bounds the indent read out of a source file. A wider value
+// is far more likely to be a misread (a continuation line, wrapped prose) than
+// a deliberate layout, so the default is used instead.
+const maxDetectedIndent = 10
+
+// encodeDoc marshals a document node with the indentation of the source it was
+// parsed from.
 //
 // It must be used instead of yaml.Marshal for every write-back path so that
-// node-based upserts stay diff-clean against the original file.
-func encodeDoc(doc *yaml.Node) ([]byte, error) {
+// node-based upserts stay diff-clean against the original file. src must be the
+// exact bytes doc was parsed from; pass nil for a document that was built from
+// scratch, which encodes at defaultYAMLIndent.
+func encodeDoc(doc *yaml.Node, src []byte) ([]byte, error) {
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
-	enc.SetIndent(yamlIndent)
+	enc.SetIndent(detectIndent(src))
 	if err := enc.Encode(doc); err != nil {
 		_ = enc.Close() //nolint:errcheck // encode error already reported
 		return nil, fmt.Errorf("encoding yaml: %w", err)
@@ -30,45 +38,170 @@ func encodeDoc(doc *yaml.Node) ([]byte, error) {
 		return nil, fmt.Errorf("closing yaml encoder: %w", err)
 	}
 
-	out := buf.Bytes()
 	// yaml.v3 indents the separator line it emits for a blank line inside a
 	// nested mapping, leaving trailing whitespace. Strip it so the file stays
-	// clean — but never when the document contains a block scalar, where a
-	// whitespace-only line can be significant content.
-	if !hasBlockScalar(doc) {
-		out = trimBlankLineWhitespace(out)
-	}
-	return out, nil
+	// clean — except inside a block scalar, where a whitespace-only line is
+	// significant content.
+	return trimBlankLineWhitespace(buf.Bytes()), nil
 }
 
-// hasBlockScalar reports whether node or any of its descendants is a literal
-// (|) or folded (>) block scalar.
-func hasBlockScalar(node *yaml.Node) bool {
-	if node == nil {
-		return false
+// detectIndent returns the nesting indentation width used by src.
+//
+// yaml.v3's encoder applies one indent width to the whole document, so writing
+// a file back at a width other than its own reformats every nested line —
+// exactly the rewrite #1537 is about. The width is read as the narrowest
+// indentation of any nested mapping key in src, which is the step from one
+// nesting level to the next. Sequence items are only consulted when the
+// document has no nested mapping key at all, because hand-written configs
+// routinely indent sequence items less than mapping keys.
+//
+// Returns defaultYAMLIndent when src is empty, has no nesting, or yields an
+// implausible width.
+func detectIndent(src []byte) int {
+	if len(src) == 0 {
+		return defaultYAMLIndent
 	}
-	if node.Kind == yaml.ScalarNode &&
-		(node.Style == yaml.LiteralStyle || node.Style == yaml.FoldedStyle) {
-		return true
-	}
-	for _, child := range node.Content {
-		if hasBlockScalar(child) {
-			return true
+
+	mapWidth, seqWidth := 0, 0
+	for _, line := range strings.Split(string(src), "\n") {
+		body := strings.TrimLeft(line, " ")
+		if body == "" || len(body) == len(line) {
+			continue // blank, or a top-level line with nothing to measure
+		}
+		if strings.HasPrefix(body, "#") {
+			continue // comment layout is the user's, not the encoder's
+		}
+		width := len(line) - len(body)
+		switch {
+		case isSequenceItemLine(body):
+			if seqWidth == 0 || width < seqWidth {
+				seqWidth = width
+			}
+		case isMappingKeyLine(body):
+			if mapWidth == 0 || width < mapWidth {
+				mapWidth = width
+			}
 		}
 	}
-	return false
+
+	width := mapWidth
+	if width == 0 {
+		width = seqWidth
+	}
+	if width < 1 || width > maxDetectedIndent {
+		return defaultYAMLIndent
+	}
+	return width
+}
+
+// isSequenceItemLine reports whether body — a line with its leading spaces
+// already stripped — starts a block sequence item.
+func isSequenceItemLine(body string) bool {
+	return body == "-" || strings.HasPrefix(body, "- ")
+}
+
+// isMappingKeyLine reports whether body — a line with its leading spaces
+// already stripped — is a plain block mapping key.
+//
+// The key must be a single unquoted token so that prose inside a block scalar
+// ("Note: see above") is not mistaken for structure.
+func isMappingKeyLine(body string) bool {
+	key, _, found := strings.Cut(body, ":")
+	if !found || key == "" {
+		return false
+	}
+	return !strings.ContainsAny(key, " \t#\"'")
 }
 
 // trimBlankLineWhitespace replaces whitespace-only lines in data with empty
 // lines, leaving every other line byte-identical.
+//
+// Lines inside a block scalar are left alone: there, a whitespace-only line is
+// content rather than layout. Scoping the exemption to the block scalar's own
+// span — rather than skipping the trim for any document that contains one —
+// keeps the rest of such a document free of the trailing whitespace yaml.v3
+// writes onto nested separator lines.
 func trimBlankLineWhitespace(data []byte) []byte {
 	lines := strings.Split(string(data), "\n")
+	protected := blockScalarLines(lines)
 	for i, line := range lines {
+		if protected[i] {
+			continue
+		}
 		if line != "" && strings.TrimSpace(line) == "" {
 			lines[i] = ""
 		}
 	}
 	return []byte(strings.Join(lines, "\n"))
+}
+
+// blockScalarLines returns a mask marking every line of lines that belongs to
+// the content of a literal (|) or folded (>) block scalar.
+//
+// A block scalar's content runs from the line after its indicator until the
+// first following non-blank line indented no deeper than the indicator's own
+// line. Trailing blank lines are part of the content only under keep chomping
+// (|+ / >+), where YAML preserves them.
+func blockScalarLines(lines []string) []bool {
+	protected := make([]bool, len(lines))
+	for i := 0; i < len(lines); i++ {
+		keep, ok := blockScalarIndicator(lines[i])
+		if !ok {
+			continue
+		}
+		openIndent := len(lines[i]) - len(strings.TrimLeft(lines[i], " "))
+
+		end, lastContent := i, i
+		for j := i + 1; j < len(lines); j++ {
+			if strings.TrimSpace(lines[j]) == "" {
+				end = j
+				continue
+			}
+			if len(lines[j])-len(strings.TrimLeft(lines[j], " ")) <= openIndent {
+				break
+			}
+			end, lastContent = j, j
+		}
+		if !keep {
+			end = lastContent
+		}
+		for j := i + 1; j <= end; j++ {
+			protected[j] = true
+		}
+		i = end
+	}
+	return protected
+}
+
+// blockScalarIndicator reports whether line ends with a block scalar indicator
+// and, if so, whether that indicator uses keep chomping (a trailing +).
+func blockScalarIndicator(line string) (keep, ok bool) {
+	s := strings.TrimRight(line, " \t")
+	// Drop a trailing line comment; it cannot be part of the indicator.
+	if i := strings.Index(s, " #"); i >= 0 {
+		s = strings.TrimRight(s[:i], " \t")
+	}
+
+	// Strip the chomping and explicit-indentation indicators, which YAML
+	// allows in either order (|2- and |-2 are both legal).
+	for s != "" {
+		c := s[len(s)-1]
+		if c == '+' {
+			keep = true
+		} else if c != '-' && (c < '0' || c > '9') {
+			break
+		}
+		s = s[:len(s)-1]
+	}
+
+	if s == "" || (s[len(s)-1] != '|' && s[len(s)-1] != '>') {
+		return false, false
+	}
+	s = strings.TrimRight(s[:len(s)-1], " \t")
+	// The indicator has to follow a mapping key ("script: |") or a sequence
+	// dash ("- |"), otherwise it is an ordinary scalar that happens to end in
+	// a pipe.
+	return keep, strings.HasSuffix(s, ":") || strings.HasSuffix(s, "-")
 }
 
 // preserveBlankLines re-creates the blank lines of the original source in the

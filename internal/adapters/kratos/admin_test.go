@@ -467,9 +467,10 @@ func TestAdminAdapter_ImplementsUserAdminInterface(t *testing.T) {
 
 // TestAdminAdapter_ListUsers_Total is issue #1537, item 4:
 // GET /_vibewarden/admin/users reported "total": -1 for an empty list, where
-// the answer is plainly 0. Kratos returns no total count, but a short page is
-// the last page, which makes the count exact. Only a full page leaves the
-// total unknown (-1), as documented on ports.PaginatedUsers.Total.
+// the answer is plainly 0. Kratos returns no total count, but a non-empty
+// short page is the last page, which makes the count exact. A full page, and
+// an empty page past the first (which may be a request beyond the end), leave
+// the total unknown (-1), as documented on ports.PaginatedUsers.Total.
 func TestAdminAdapter_ListUsers_Total(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -482,7 +483,8 @@ func TestAdminAdapter_ListUsers_Total(t *testing.T) {
 		{"short first page is exact", 1, 20, 3, 3},
 		{"short later page counts full pages before it", 3, 20, 5, 45},
 		{"full page leaves the total unknown", 1, 20, 20, -1},
-		{"empty later page counts full pages before it", 2, 10, 0, 10},
+		{"empty later page is unknown, not an offset", 2, 10, 0, -1},
+		{"page far past the end does not fabricate a total", 50, 20, 0, -1},
 		{"default per_page with empty list", 0, 0, 0, 0},
 	}
 
