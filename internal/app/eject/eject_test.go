@@ -837,3 +837,184 @@ func findCSPHeader(t *testing.T, cfg map[string]any) (string, bool) {
 	}
 	return walk(generic)
 }
+
+// ejectedServer is the subset of Caddy's server JSON that carries the
+// server-level hardening knobs. Pointers distinguish an absent key (Caddy
+// applies its own default) from an explicit value.
+type ejectedServer struct {
+	ReadTimeout       *int64 `json:"read_timeout"`
+	WriteTimeout      *int64 `json:"write_timeout"`
+	IdleTimeout       *int64 `json:"idle_timeout"`
+	ReadHeaderTimeout *int64 `json:"read_header_timeout"`
+	ReadIdleTimeout   *int64 `json:"read_idle_timeout"`
+	WriteIdleTimeout  *int64 `json:"write_idle_timeout"`
+	MaxHeaderBytes    *int   `json:"max_header_bytes"`
+	ListenerWrappers  []struct {
+		Wrapper        string `json:"wrapper"`
+		MaxConnections int    `json:"max_connections"`
+	} `json:"listener_wrappers"`
+}
+
+// ejectMainServer round-trips the ejected config through JSON and returns the
+// main "vibewarden" HTTP server block.
+func ejectMainServer(t *testing.T, cfg map[string]any) ejectedServer {
+	t.Helper()
+
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("json.Marshal(ejected config): %v", err)
+	}
+
+	var decoded struct {
+		Apps struct {
+			HTTP struct {
+				Servers map[string]ejectedServer `json:"servers"`
+			} `json:"http"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		t.Fatalf("json.Unmarshal(ejected config): %v", err)
+	}
+
+	server, ok := decoded.Apps.HTTP.Servers["vibewarden"]
+	if !ok {
+		t.Fatalf("ejected config has no apps.http.servers.vibewarden block: %s", data)
+	}
+	return server
+}
+
+// TestService_Eject_ServerHardeningArtifact pins the server: block onto the
+// artifact vibew eject actually writes. Eject used to build its ProxyConfig
+// without ServerTimeouts, MaxConnections or MaxHeaderBytes, so an ejected
+// standalone Caddy config silently fell back to Caddy's defaults regardless
+// of what vibewarden.yaml said (#1582).
+func TestService_Eject_ServerHardeningArtifact(t *testing.T) {
+	const off = int64(-1)
+
+	tests := []struct {
+		name               string
+		serverCfg          config.ServerConfig
+		wantRead           *int64
+		wantWrite          *int64
+		wantIdle           *int64
+		wantReadHeader     *int64
+		wantReadIdle       *int64
+		wantWriteIdle      *int64
+		wantMaxHeaderBytes *int
+		wantMaxConnections int // 0 means no connection-limit wrapper
+	}{
+		{
+			name:           "defaults are emitted explicitly",
+			serverCfg:      config.ServerConfig{Host: "127.0.0.1", Port: 8080},
+			wantRead:       ptr(int64(30 * time.Second)),
+			wantWrite:      ptr(int64(60 * time.Second)),
+			wantIdle:       ptr(int64(120 * time.Second)),
+			wantReadHeader: ptr(int64(time.Minute)),
+			wantReadIdle:   ptr(int64(time.Minute)),
+			wantWriteIdle:  ptr(int64(time.Minute)),
+		},
+		{
+			name: "configured values reach the artifact",
+			serverCfg: config.ServerConfig{
+				Host:              "127.0.0.1",
+				Port:              8080,
+				ReadTimeout:       "5s",
+				WriteTimeout:      "10s",
+				IdleTimeout:       "15s",
+				ReadHeaderTimeout: "2s",
+				ReadIdleTimeout:   "3s",
+				WriteIdleTimeout:  "4s",
+				MaxHeaderBytes:    65536,
+				MaxConnections:    128,
+			},
+			wantRead:           ptr(int64(5 * time.Second)),
+			wantWrite:          ptr(int64(10 * time.Second)),
+			wantIdle:           ptr(int64(15 * time.Second)),
+			wantReadHeader:     ptr(int64(2 * time.Second)),
+			wantReadIdle:       ptr(int64(3 * time.Second)),
+			wantWriteIdle:      ptr(int64(4 * time.Second)),
+			wantMaxHeaderBytes: ptr(65536),
+			wantMaxConnections: 128,
+		},
+		{
+			name: "explicit zero disables every timeout",
+			serverCfg: config.ServerConfig{
+				Host:              "127.0.0.1",
+				Port:              8080,
+				ReadTimeout:       "0",
+				WriteTimeout:      "0",
+				IdleTimeout:       "0",
+				ReadHeaderTimeout: "0",
+				ReadIdleTimeout:   "0",
+				WriteIdleTimeout:  "0",
+			},
+			wantRead:       ptr(off),
+			wantWrite:      ptr(off),
+			wantIdle:       ptr(off),
+			wantReadHeader: ptr(off),
+			wantReadIdle:   ptr(off),
+			wantWriteIdle:  ptr(off),
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := minimalConfig()
+			cfg.Server = tt.serverCfg
+
+			svc := eject.NewService(caddy.NewEjectBuilder())
+			result, err := svc.Eject(cfg, nil)
+			if err != nil {
+				t.Fatalf("Eject() error = %v", err)
+			}
+
+			server := ejectMainServer(t, result)
+
+			for _, c := range []struct {
+				key  string
+				got  *int64
+				want *int64
+			}{
+				{"read_timeout", server.ReadTimeout, tt.wantRead},
+				{"write_timeout", server.WriteTimeout, tt.wantWrite},
+				{"idle_timeout", server.IdleTimeout, tt.wantIdle},
+				{"read_header_timeout", server.ReadHeaderTimeout, tt.wantReadHeader},
+				{"read_idle_timeout", server.ReadIdleTimeout, tt.wantReadIdle},
+				{"write_idle_timeout", server.WriteIdleTimeout, tt.wantWriteIdle},
+			} {
+				switch {
+				case c.want == nil && c.got != nil:
+					t.Errorf("%s = %d, want absent", c.key, *c.got)
+				case c.want != nil && c.got == nil:
+					t.Errorf("%s absent, want %d", c.key, *c.want)
+				case c.want != nil && *c.got != *c.want:
+					t.Errorf("%s = %d, want %d", c.key, *c.got, *c.want)
+				}
+			}
+
+			switch {
+			case tt.wantMaxHeaderBytes == nil && server.MaxHeaderBytes != nil:
+				t.Errorf("max_header_bytes = %d, want absent", *server.MaxHeaderBytes)
+			case tt.wantMaxHeaderBytes != nil && server.MaxHeaderBytes == nil:
+				t.Errorf("max_header_bytes absent, want %d", *tt.wantMaxHeaderBytes)
+			case tt.wantMaxHeaderBytes != nil && *server.MaxHeaderBytes != *tt.wantMaxHeaderBytes:
+				t.Errorf("max_header_bytes = %d, want %d", *server.MaxHeaderBytes, *tt.wantMaxHeaderBytes)
+			}
+
+			gotMaxConns := 0
+			for _, w := range server.ListenerWrappers {
+				if w.Wrapper == "vibewarden_conn_limit" {
+					gotMaxConns = w.MaxConnections
+				}
+			}
+			if gotMaxConns != tt.wantMaxConnections {
+				t.Errorf("listener_wrappers conn limit max_connections = %d, want %d",
+					gotMaxConns, tt.wantMaxConnections)
+			}
+		})
+	}
+}
+
+// ptr returns a pointer to v. Used to express "key present with this value"
+// in the table above.
+func ptr[T any](v T) *T { return &v }
