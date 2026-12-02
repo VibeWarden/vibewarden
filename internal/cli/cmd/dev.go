@@ -34,11 +34,12 @@ import (
 //	vibew obs up
 func NewDevCmd(version string) *cobra.Command {
 	var (
-		watch          bool
-		configPath     string
-		verbose        bool
-		rebuild        bool
-		rebuildVolumes bool
+		watch             bool
+		configPath        string
+		verbose           bool
+		rebuild           bool
+		rebuildVolumes    bool
+		rotateCredentials bool
 	)
 
 	cmd := &cobra.Command{
@@ -69,12 +70,26 @@ and start the stack again. This is the recovery path for the image-identity
 mismatch error introduced in v0.18.3. --rebuild and --watch are mutually exclusive.
 Pass --rebuild --volumes to also remove named volumes (kratos-db data, LE certs, etc.).
 
+Generated credentials in .vibewarden/generated/.credentials are created once per
+project and reused on every later run, so repeated 'vibew dev' keeps your local
+users and sessions. Pass --rotate-credentials to replace them all. On a project
+with auth.mode: kratos the kratos-db volume keeps the password it was created
+with, so rotation has to remove that volume in the same run:
+
+  vibew dev --rebuild --volumes --rotate-credentials
+
+That is the one-command path, and it destroys local auth data: users, sessions.
+Plain 'vibew dev --rotate-credentials' is refused on such a project rather than
+started into a kratos-migrate authentication failure; without a vibew-managed
+kratos-db it rotates and starts normally.
+
 Examples:
   vibew dev
   vibew dev --watch
   vibew dev --config ./my-vibewarden.yaml
   vibew dev --rebuild
-  vibew dev --rebuild --volumes`,
+  vibew dev --rebuild --volumes
+  vibew dev --rebuild --volumes --rotate-credentials`,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			// Flag-conflict validation before doing any I/O.
 			if rebuild && watch {
@@ -124,17 +139,23 @@ Examples:
 			// Wire the image remover for the --rebuild path.
 			svc = svc.WithImageRemover(opsadapter.NewImageRemoveAdapter())
 
+			// Wire the credential rotator for --rotate-credentials. The same
+			// generate service implements both ConfigGenerator and
+			// CredentialRotator, so rotation and generation share one store.
+			svc = svc.WithCredentialRotator(generator)
+
 			// Detect the project language to provide language-specific build
 			// instructions when the image is missing.
 			detectedLang := detectProjectLang(".")
 
 			opts := opsapp.DevOptions{
-				Watch:          watch,
-				ConfigPath:     configPath,
-				DetectedLang:   detectedLang,
-				Verbose:        verbose,
-				Rebuild:        rebuild,
-				RebuildVolumes: rebuildVolumes,
+				Watch:             watch,
+				ConfigPath:        configPath,
+				DetectedLang:      detectedLang,
+				Verbose:           verbose,
+				Rebuild:           rebuild,
+				RebuildVolumes:    rebuildVolumes,
+				RotateCredentials: rotateCredentials,
 			}
 
 			var runErr error
@@ -160,6 +181,7 @@ Examples:
 	cmd.Flags().BoolVar(&verbose, "verbose", false, "stream docker compose stderr during successful startup (always streamed on failure)")
 	cmd.Flags().BoolVar(&rebuild, "rebuild", false, "stop stack, remove app image, rebuild via vibew build, and start (recovery for image-identity mismatch)")
 	cmd.Flags().BoolVar(&rebuildVolumes, "volumes", false, "remove named volumes during --rebuild (requires --rebuild; also removes kratos-db data and LE certs)")
+	cmd.Flags().BoolVar(&rotateCredentials, "rotate-credentials", false, "replace all generated credentials before starting (with auth.mode: kratos, combine with --rebuild --volumes)")
 
 	if err := cmd.RegisterFlagCompletionFunc("config", func(_ *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
 		return []string{"yaml", "yml"}, cobra.ShellCompDirectiveFilterFileExt

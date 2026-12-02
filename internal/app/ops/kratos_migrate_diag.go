@@ -81,8 +81,10 @@ func kratosCredentialMismatchBlock() string {
 	return "Kratos database migration failed -- credential mismatch.\n" +
 		"\n" +
 		"  The kratos-db volume was created by an earlier run and still holds that run's\n" +
-		"  Postgres password. vibew regenerates .credentials/.env on every `vibew dev`, so\n" +
-		"  the new password no longer matches the data already in the volume.\n" +
+		"  Postgres password, which no longer matches .credentials/.env. Since ADR-115\n" +
+		"  vibew reuses .credentials across runs, so this means the credentials were\n" +
+		"  rotated (`--rotate-credentials`), deleted or replaced while the volume\n" +
+		"  survived.\n" +
 		"\n" +
 		"Recovery (this " + kratosDataLossWarning + "):\n" +
 		"\n" +

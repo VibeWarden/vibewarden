@@ -343,6 +343,54 @@ No config change is required — this takes effect on upgrade, without a
 
 ---
 
+### Generated credentials are reused across runs; `vibew down -v` deletes them (v0.24.0)
+
+Up to v0.23.0, every `vibew dev`, `vibew generate` and `vibew obs up` wrote fresh
+random credentials to `.vibewarden/generated/.credentials` (ADR-009 requirement 2).
+The `kratos-db` volume survives across runs and Postgres only honours
+`POSTGRES_PASSWORD` when it initialises an *empty* volume, so the second run in any
+project left `kratos-migrate` unable to authenticate and `vibew dev` stalled for
+minutes. Since v0.24.0 credentials are generated **once per project** and reused;
+only missing or empty values are filled in (ADR-115).
+
+!!! warning "One `vibew down -v --yes` is required if your project is already stuck"
+    Projects whose `kratos-db` volume holds a password from a pre-v0.24.0 run are
+    **not** auto-repaired: the now-reused `.credentials` is still the wrong password
+    for that volume. Run this once after upgrading (it destroys local auth data —
+    users and sessions):
+
+    ```bash
+    vibew down -v --yes
+    vibew dev
+    ```
+
+    From then on repeated `vibew dev` keeps your local users and sessions.
+
+Two other changes come with it, neither requiring a config change:
+
+- **`vibew generate --rotate-credentials`** forces fresh values on demand and warns
+  that `vibew down -v --yes` is then required before the next start. On `vibew dev`
+  the rotation and the volume removal have to happen in one run, so the working form
+  is `vibew dev --rebuild --volumes --rotate-credentials`; a bare `vibew dev
+  --rotate-credentials` is refused on a vibew-managed Kratos stack and names that
+  command.
+- **`vibew down -v` (and `vibew dev --rebuild --volumes`) now also delete
+  `.vibewarden/generated/.credentials` and `.vibewarden/generated/.env`**, so the
+  credentials and the volume they unlock are destroyed together. `vibew secret get`
+  finds nothing until the next `vibew dev` or `vibew generate`. Nothing is deleted
+  in a directory with no generated compose file.
+
+`vibew bundle` inherits the same reuse: re-bundling into an output directory that
+already holds a `.credentials` keeps those values, so a host that preserved its
+Postgres volume across deploys keeps authenticating. The flip side is that two bundles
+from one output directory ship the same secrets — use `vibew bundle --overwrite`
+(which replaces the `.env` **and** rotates the credentials behind it) or a fresh
+`--output` directory when a second host needs its own set. If a host's volume was
+initialised with credentials you have since rotated, remove the volume on that host or
+copy its existing `POSTGRES_PASSWORD` into the bundle before deploying.
+
+---
+
 ### Invalid `Host` rejected with 400; compression ignores request `no-transform` (v0.24.0)
 
 v0.24.0 moves the embedded Caddy to 2.11.9, which changes two request-handling

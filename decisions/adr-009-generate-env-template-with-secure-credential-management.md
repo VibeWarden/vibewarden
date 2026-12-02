@@ -5,6 +5,11 @@
 **Issue:** #283
 **Date:** 2026-03-28
 
+Note: requirement 2 ("every `vibewarden generate` run creates fresh random credentials")
+is superseded by ADR-115 (#1538) — credentials are now generated once per project and
+rotated only on request. Requirements 1, 3, 4 and 5 stand unchanged. The decision content
+below is preserved verbatim as the historical record.
+
 ### Context
 
 VibeWarden generates a Docker Compose stack that includes services requiring credentials:

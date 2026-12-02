@@ -62,7 +62,8 @@ func TestBundle_Idempotency_OverwriteReplacesDotEnv(t *testing.T) {
 	// the bundle body. In this unit-test setup the fake generator does not
 	// write a .env, so we simulate the generator's clobber by clearing the
 	// mem store's .env between runs — that matches the real-world flow
-	// where the generator always overwrites .env with fresh credentials.
+	// where the generator always rewrites .env from .credentials, dropping
+	// the bundle-only keys and any user edits.
 	mem := newMemBundleFS()
 	svc := bundleapp.NewService(&fakeExecutor{}, &fakeGenerator{}).
 		WithBundleFS(mem)

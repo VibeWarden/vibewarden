@@ -35,7 +35,7 @@ the DEMOTE and TOMBSTONE buckets, not to the KEEP banner set above.
 | [006](adr-006-add-user-app-service-to-generated-docker-compose-yml.md) | Add User App Service to Generated docker-compose.yml | — | Demoted to `docs/internal/compose-generation.md` 2026-05-04 |
 | [007](adr-007-add-plugin-dependent-services-to-generated-docker-compose-ym.md) | Add Plugin-Dependent Services to Generated docker-compose.yml | — | Demoted to `docs/internal/compose-generation.md` 2026-05-04 |
 | [008](adr-008-add-observability-profile-to-generated-docker-compose-yml.md) | Add Observability Profile to Generated docker-compose.yml | — | Demoted to `docs/internal/compose-generation.md` 2026-05-04 |
-| [009](adr-009-generate-env-template-with-secure-credential-management.md) | Generate .env Template with Secure Credential Management | — | |
+| [009](adr-009-generate-env-template-with-secure-credential-management.md) | Generate .env Template with Secure Credential Management | — | Requirement 2 (fresh credentials every run) superseded by ADR-115 |
 | [010](adr-010-add-vibew-secret-get-and-vibew-secret-list-commands.md) | Add `vibew secret get` and `vibew secret list` Commands | — | Demoted to `docs/internal/secret-cli.md` 2026-05-04 |
 | [011](adr-011-migrate-demo-app-to-use-generated-docker-compose-yml.md) | Migrate Demo App to Use Generated docker-compose.yml | — | Removed 2026-05-04 — see tombstone |
 | [012](adr-012-otel-sdk-integration-and-metricscollector-port-adapter-refac.md) | OTel SDK Integration and MetricsCollector Port/Adapter Refactoring | — | |
@@ -107,6 +107,7 @@ the DEMOTE and TOMBSTONE buckets, not to the KEEP banner set above.
 | [112](adr-112-npm-distribution-vibewarden-cli-wrapper.md) | npm distribution — `@vibewarden/cli`, a zero-dependency wrapper that downloads the goreleaser binary at postinstall | #1258 | |
 | [113](adr-113-deliberate-major-version-pins-postgres-17-redis-7.md) | Deliberate major-version pins for two referenced service images — Postgres 17 and Redis 7 | #1495 | Rules that the approved-license list covers linked/redistributed code, not referenced service images; Redis pin is a holding measure owned by #1497 |
 | [114](adr-114-admin-token-lockout-per-client-ip.md) | Per-client-IP lockout for failed admin-token attempts — `authguard` domain state machine, in-memory guard, shared via `RuntimeServices` | #1478 | Adds the `audit.auth.lockout` event type; records why `schema/v1/event.json` is not touched (it does not cover the `audit.*` stream) |
+| [115](adr-115-credentials-generated-once-per-project.md) | Credentials are generated once per project and rotated only on request — `--rotate-credentials` opt-in; `vibew down -v` deletes `.credentials` and `.env` | — | Supersedes ADR-009 requirement 2 only (requirements 1, 3, 4, 5 stand) |
 | [497](adr-497-graceful-shutdown-connection-draining.md) | Graceful Shutdown / Connection Draining | — | Removed 2026-05-04 — see tombstone (anomalous number, paste of issue #497) |
 
 ## Numbering

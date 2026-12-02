@@ -120,6 +120,11 @@ Output layout:
     README.md             # deploy contract — see file
     kratos/, .credentials # anything the generator produces
 
+Credentials in .credentials are reused on every bundle written to the same
+output directory, so re-bundling keeps authenticating against a host that
+preserved its Postgres volume. Use --overwrite (or a fresh --output) when a
+bundle needs its own, independent credential set — for a second host, say.
+
 Examples:
   vibew bundle
   vibew bundle --build
@@ -166,7 +171,7 @@ supplied together. Paths with spaces in --path are not supported.`,
 	}
 
 	cmd.Flags().StringVar(&outputDir, "output", defaultBundleOutputDir, "output directory")
-	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "overwrite an existing .env inside the output directory")
+	cmd.Flags().BoolVar(&overwrite, "overwrite", false, "overwrite an existing .env inside the output directory and rotate its credentials")
 	cmd.Flags().StringVar(&imageTag, "image", "", "docker image tag to package (default: <project>-app:latest)")
 	cmd.Flags().BoolVar(&skipImage, "skip-image", false, "do not package image.tar (for users pulling from a registry)")
 	cmd.Flags().BoolVar(&build, "build", false, "build the app image before bundling (use when: image is missing or stale)")

@@ -61,6 +61,7 @@ type DevService struct {
 	imageChecker   ports.DockerImageChecker // optional; nil disables pre-flight image check
 	imageInspector ports.ImageInspector     // optional; nil disables project-root identity check
 	imageRemover   ports.DockerImageRemover // optional; nil disables image removal on --rebuild
+	credRotator    ports.CredentialRotator  // optional; nil makes --rotate-credentials an error
 }
 
 // NewDevService creates a new DevService without config generation or file watching.
@@ -110,6 +111,15 @@ func (s *DevService) WithImageRemover(remover ports.DockerImageRemover) *DevServ
 	return s
 }
 
+// WithCredentialRotator attaches a ports.CredentialRotator to the DevService.
+// When set, Run honours DevOptions.RotateCredentials by rotating exactly once
+// before any config generation. When nil, passing the flag is an error rather
+// than a silent no-op.
+func (s *DevService) WithCredentialRotator(rotator ports.CredentialRotator) *DevService {
+	s.credRotator = rotator
+	return s
+}
+
 // DevOptions holds options for the dev command.
 type DevOptions struct {
 	// Watch enables file-system watching of vibewarden.yaml.  When true,
@@ -144,6 +154,18 @@ type DevOptions struct {
 	// path; passing the flag itself is the affirmative opt-in (no second
 	// interactive prompt).
 	RebuildVolumes bool
+
+	// RotateCredentials forces a fresh set of generated credentials before the
+	// stack is started. It is the explicit opt-in out of the reuse behaviour
+	// introduced by ADR-115; passing the flag is itself the affirmative
+	// confirmation (no interactive prompt, so non-interactive use still works).
+	// Rotation happens exactly once per Run, never inside the watch loop.
+	//
+	// On a project that runs a vibew-managed kratos-db, rotating without
+	// removing that volume in the same run cannot produce a working stack, so
+	// Run refuses unless Rebuild and RebuildVolumes are also set — the
+	// `vibew dev --rebuild --volumes --rotate-credentials` path.
+	RotateCredentials bool
 }
 
 // Run generates runtime config files (when a generator is configured), then
@@ -162,6 +184,14 @@ func (s *DevService) Run(ctx context.Context, cfg *config.Config, opts DevOption
 		fmt.Fprintln(out, "publicly reachable server. Local dev will use self-signed certificates instead.")
 		fmt.Fprintln(out, "Set tls.provider: self-signed to suppress this warning.")
 		fmt.Fprintln(out, "")
+	}
+
+	// Credential rotation is a one-shot pre-step, deliberately performed here
+	// and not inside resolveComposeFile or watchLoop: those regenerate on every
+	// config save, so a rotation that lived inside generation would rotate once
+	// per keystroke-save and reproduce the stale-volume bug ADR-115 fixes.
+	if err := s.rotateCredentialsOnce(ctx, cfg, opts, out); err != nil {
+		return err
 	}
 
 	// Determine the compose file path to use.
@@ -221,6 +251,134 @@ func (s *DevService) Run(ctx context.Context, cfg *config.Config, opts DevOption
 
 	if opts.Watch && s.watcher != nil {
 		return s.watchLoop(ctx, cfg, opts, composeFile, out)
+	}
+	return nil
+}
+
+// ErrNoCredentialRotator is returned when DevOptions.RotateCredentials is set
+// but no ports.CredentialRotator was wired into the DevService. Ignoring the
+// flag would leave the old credentials in place while telling the user they
+// were replaced.
+var ErrNoCredentialRotator = errors.New("--rotate-credentials requires a credential rotator")
+
+// ErrRotateNeedsVolumeRemoval is returned by Run when rotation was requested
+// on a project that runs a vibew-managed kratos-db without also removing that
+// volume in the same run. Rotating alone replaces the Postgres password while
+// the volume keeps the one it was initialised with, so the start that follows
+// could only fail in kratos-migrate — the very failure ADR-115 removes from
+// the normal path.
+var ErrRotateNeedsVolumeRemoval = errors.New("--rotate-credentials cannot start this stack on its own")
+
+// devRotateAndWipeCommand is the single one-command path that rotates
+// credentials and drops the volume they no longer match. Shared by the error
+// block, the dev help text and the docs wording so they cannot drift.
+const devRotateAndWipeCommand = "vibew dev --rebuild --volumes --rotate-credentials"
+
+// CredentialRotationWarning renders the block printed by
+// `vibew generate --rotate-credentials`, which rewrites the credential files
+// without starting anything. outputDir is the generated-files directory
+// holding the .credentials file; when empty the default generated directory is
+// used.
+//
+// `vibew dev` prints DevCredentialRotationNotice instead: it is starting the
+// stack in the same breath, so telling the user to wipe the volume "before the
+// next start" would contradict the command they just ran.
+//
+// Every command in the block is runnable as written — no bracketed templates
+// and no placeholders. The recovery command and the data-loss wording are
+// shared with the kratos-migrate diagnostic (#1436) so the two cannot drift.
+func CredentialRotationWarning(outputDir string) string {
+	credPath := credentialsFilePath(outputDir)
+	return "Rotating credentials: all values in " + credPath + " are being replaced.\n" +
+		"\n" +
+		"  The kratos-db volume still holds the previous Postgres password, so Kratos\n" +
+		"  migration will fail until the volume is removed. Run this before the next\n" +
+		"  start (" + kratosDataLossWarning + "):\n" +
+		"\n" +
+		"    " + kratosRecoveryCommand + "\n" +
+		"\n" +
+		"  It deletes the rotated .credentials and .env along with the volume, so the\n" +
+		"  next 'vibew dev' generates a matching set.\n"
+}
+
+// DevCredentialRotationNotice renders the block printed by `vibew dev` when a
+// requested rotation can actually produce a working stack. outputDir is the
+// generated-files directory; when empty the default generated directory is
+// used.
+//
+// volumesRemoved reports whether this same run already removed the named
+// volumes (`--rebuild --volumes`), which is what makes rotation safe on a
+// project with a vibew-managed kratos-db. When it is false, rotation was
+// allowed because the project runs no such volume at all.
+func DevCredentialRotationNotice(outputDir string, volumesRemoved bool) string {
+	credPath := credentialsFilePath(outputDir)
+	head := "Rotating credentials: all values in " + credPath + " are being replaced.\n\n"
+	if volumesRemoved {
+		return head +
+			"  --volumes removed the kratos-db volume in this run, so the stack starts\n" +
+			"  fresh with the new Postgres password.\n"
+	}
+	return head +
+		"  This project runs no vibew-managed kratos-db, so no volume has to be\n" +
+		"  removed for the new values to take effect.\n"
+}
+
+// devRotationBlockedError renders the refusal for a rotation that cannot work:
+// a vibew-managed kratos-db volume that this run does not remove. It names the
+// one-command path instead of leaving the user to discover the ordering.
+func devRotationBlockedError(outputDir string) error {
+	credPath := credentialsFilePath(outputDir)
+	return fmt.Errorf("%w\n\n"+
+		"  This project runs a vibew-managed kratos-db, and that volume keeps the\n"+
+		"  Postgres password it was initialised with. Replacing the password in\n"+
+		"  %s alone would leave the two out of step, so this\n"+
+		"  start would fail in kratos-migrate with 'password authentication failed\n"+
+		"  for user \"kratos\"'.\n"+
+		"\n"+
+		"Rotate the credentials and remove the volume in one run (%s):\n"+
+		"\n"+
+		"    %s\n"+
+		"\n"+
+		"  or: %s && vibew dev",
+		ErrRotateNeedsVolumeRemoval, credPath, kratosDataLossWarning,
+		devRotateAndWipeCommand, kratosRecoveryCommand)
+}
+
+// credentialsFilePath renders the slash-separated path of the .credentials
+// file inside outputDir, defaulting to the generated directory when empty.
+func credentialsFilePath(outputDir string) string {
+	if outputDir == "" {
+		outputDir = generatedOutputDir
+	}
+	return filepath.ToSlash(filepath.Join(outputDir, ".credentials"))
+}
+
+// rotateCredentialsOnce performs the single credential rotation requested by
+// opts.RotateCredentials and is a no-op when the flag is unset. It is called
+// once from Run, before any generation, and never from watchLoop.
+//
+// On the `--rebuild --volumes` path, Rebuild has already run compose down with
+// volume removal and deleted the stale credential files before calling Run, so
+// rotation here lands on an empty slate and the stack comes up with the new
+// password. Any other rotation request on a project with a vibew-managed
+// kratos-db is refused rather than started into a guaranteed
+// kratos-migrate failure (ErrRotateNeedsVolumeRemoval).
+func (s *DevService) rotateCredentialsOnce(ctx context.Context, cfg *config.Config, opts DevOptions, out io.Writer) error {
+	if !opts.RotateCredentials {
+		return nil
+	}
+	if s.credRotator == nil {
+		return ErrNoCredentialRotator
+	}
+
+	volumesRemoved := opts.Rebuild && opts.RebuildVolumes
+	if localKratosMigrateService(cfg) && !volumesRemoved {
+		return devRotationBlockedError(generatedOutputDir)
+	}
+
+	fmt.Fprintln(out, DevCredentialRotationNotice(generatedOutputDir, volumesRemoved))
+	if err := s.credRotator.RotateCredentials(ctx, generatedOutputDir); err != nil {
+		return fmt.Errorf("rotating credentials: %w", err)
 	}
 	return nil
 }

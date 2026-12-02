@@ -4,7 +4,9 @@ package generate
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 	"github.com/vibewarden/vibewarden/internal/config"
 	"github.com/vibewarden/vibewarden/internal/config/presets"
 	"github.com/vibewarden/vibewarden/internal/config/templates"
+	gendomain "github.com/vibewarden/vibewarden/internal/domain/generate"
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
 
@@ -35,6 +38,19 @@ func resolveProjectRoot(configSourcePath string) (string, error) {
 }
 
 const defaultOutputDir = ".vibewarden/generated"
+
+// Sentinel errors for the credential-resolution path.
+var (
+	// ErrIncompleteCredentials is returned when the credential generator
+	// produced a set that still leaves at least one required field empty.
+	// Writing such a set would hand Compose an empty password.
+	ErrIncompleteCredentials = errors.New("incomplete credential set")
+
+	// ErrNoCredentialAdapters is returned by RotateCredentials when the
+	// service was built without a credential generator or store. Rotation
+	// must never be a silent no-op.
+	ErrNoCredentialAdapters = errors.New("no credential generator or store is configured")
+)
 
 // File permission constants used throughout this package.
 const (
@@ -154,12 +170,21 @@ func (s *Service) Generate(ctx context.Context, input ports.GeneratorInput, outp
 		}
 	}
 
-	// Generate and persist credentials when the adapters are configured.
+	// Resolve and persist credentials when the adapters are configured.
+	//
+	// Credentials are project state, not per-run output: an existing complete
+	// .credentials is reused verbatim so that the kratos-db volume created by an
+	// earlier run keeps authenticating. Only missing or empty fields are
+	// generated (ADR-115, supersedes ADR-009 requirement 2). Use
+	// `vibew generate --rotate-credentials` to replace them on purpose.
 	if s.credGen != nil && s.credStore != nil {
-		creds, err := s.credGen.Generate(ctx)
+		creds, err := s.resolveCredentials(ctx, outputDir)
 		if err != nil {
-			return fmt.Errorf("generating credentials: %w", err)
+			return err
 		}
+		// .credentials and .env are rewritten unconditionally with the resolved
+		// values: that repairs a deleted or truncated .env, keeps the two files
+		// from drifting, and is byte-identical when nothing changed.
 		if err := s.credStore.Write(ctx, creds, outputDir); err != nil {
 			return fmt.Errorf("writing credentials: %w", err)
 		}
@@ -316,6 +341,74 @@ func (s *Service) Generate(ctx context.Context, input ports.GeneratorInput, outp
 		return fmt.Errorf("generating observability configs: %w", err)
 	}
 
+	return nil
+}
+
+// resolveCredentials returns the credential set to persist for outputDir: the
+// existing .credentials when every required field is populated, otherwise the
+// existing values with the missing or empty fields filled from a freshly
+// generated set. The credential generator is not called at all when the
+// existing set is already complete.
+//
+// A missing .credentials file is the first-run path and is not an error. Any
+// other read failure is returned: falling through to generation would rotate
+// the credentials behind the user's back and invalidate the kratos-db volume,
+// which is exactly the defect ADR-115 fixes.
+func (s *Service) resolveCredentials(ctx context.Context, outputDir string) (*gendomain.GeneratedCredentials, error) {
+	existing, err := s.credStore.Read(ctx, outputDir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("reading existing credentials: %w", err)
+	}
+	if existing.IsComplete() {
+		return existing, nil
+	}
+
+	fresh, err := s.credGen.Generate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("generating credentials: %w", err)
+	}
+	merged, filled := gendomain.MergeCredentials(existing, fresh)
+	if !merged.IsComplete() {
+		return nil, fmt.Errorf("generating credentials: %w (missing %s)",
+			ErrIncompleteCredentials, strings.Join(merged.MissingFields(), ", "))
+	}
+	// Log the key names only — never the values.
+	slog.Info("generated missing credentials", "fields", filled)
+	return merged, nil
+}
+
+// RotateCredentials implements ports.CredentialRotator. It replaces every
+// credential under outputDir with a freshly generated value — the only
+// operation that intentionally discards existing credentials.
+//
+// It writes .credentials only. The Generate call that always follows rewrites
+// .env from the rotated file, so the two files cannot drift. When the
+// credential adapters are not configured it returns an error: a silent no-op
+// rotation would be a security-relevant lie.
+func (s *Service) RotateCredentials(ctx context.Context, outputDir string) error {
+	if s.credGen == nil || s.credStore == nil {
+		return fmt.Errorf("rotating credentials: %w", ErrNoCredentialAdapters)
+	}
+
+	if outputDir == "" {
+		outputDir = defaultOutputDir
+	}
+	outputDir = filepath.Clean(outputDir)
+
+	fresh, err := s.credGen.Generate(ctx)
+	if err != nil {
+		return fmt.Errorf("generating fresh credentials: %w", err)
+	}
+	if !fresh.IsComplete() {
+		return fmt.Errorf("generating fresh credentials: %w (missing %s)",
+			ErrIncompleteCredentials, strings.Join(fresh.MissingFields(), ", "))
+	}
+	// The previous file is left intact on any failure above, so it stays
+	// consistent with the volume it unlocks.
+	if err := s.credStore.Write(ctx, fresh, outputDir); err != nil {
+		return fmt.Errorf("writing rotated credentials: %w", err)
+	}
+	slog.Info("rotated credentials", "output_dir", outputDir)
 	return nil
 }
 

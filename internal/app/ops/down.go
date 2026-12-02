@@ -71,8 +71,11 @@ func (s *DownService) Run(ctx context.Context, opts DownOptions, out io.Writer) 
 	// to remove. Return the no-op summary before touching compose: invoking
 	// `docker compose -f <missing file> down` exits non-zero, which turned
 	// the documented idempotent path into an error (#1535).
+	//
+	// Nothing is deleted on this path either: `vibew down -v` run in an
+	// unrelated directory must never remove files it did not generate.
 	if _, err := os.Stat(composeFile); errors.Is(err, fs.ErrNotExist) {
-		printDownSummary(ports.DownResult{}, opts, out)
+		printDownSummary(ports.DownResult{}, opts, nil, out)
 		return nil
 	}
 
@@ -98,8 +101,55 @@ func (s *DownService) Run(ctx context.Context, opts DownOptions, out io.Writer) 
 		return fmt.Errorf("stopping dev environment: %w", err)
 	}
 
-	printDownSummary(result, opts, out)
+	// The generated credential files describe the volumes that were just
+	// destroyed, so they are destroyed together with them (ADR-115). Leaving
+	// them behind is what used to hand the next run a password the freshly
+	// initialised database does not have.
+	var deleted []string
+	if opts.Volumes {
+		var rmErr error
+		deleted, rmErr = removeGeneratedCredentialFiles()
+		if rmErr != nil {
+			// The volumes are already gone; failing the command here would
+			// strand the user. Report and continue.
+			fmt.Fprintf(out, "Warning: could not delete generated credential files: %v\n", rmErr)
+		}
+	}
+
+	printDownSummary(result, opts, deleted, out)
 	return nil
+}
+
+// generatedCredentialFiles returns the names of the generated files that hold
+// the credentials matching the named volumes, in deletion order.
+func generatedCredentialFiles() []string {
+	return []string{".credentials", ".env"}
+}
+
+// removeGeneratedCredentialFiles deletes .credentials and .env from the
+// generated output directory and returns the names it actually removed, in
+// file order. A missing file is not an error. Per-file failures are joined so
+// that one undeletable file does not hide the outcome for the other.
+//
+// Shared by the `vibew down --volumes` and `vibew dev --rebuild --volumes`
+// paths so the two volume-destroying commands behave identically.
+func removeGeneratedCredentialFiles() ([]string, error) {
+	var (
+		removed []string
+		errs    []error
+	)
+	for _, name := range generatedCredentialFiles() {
+		err := os.Remove(filepath.Join(generatedOutputDir, name))
+		switch {
+		case err == nil:
+			removed = append(removed, name)
+		case errors.Is(err, fs.ErrNotExist):
+			// Never generated, or already gone — nothing to report.
+		default:
+			errs = append(errs, fmt.Errorf("removing %s: %w", name, err))
+		}
+	}
+	return removed, errors.Join(errs...)
 }
 
 // confirmVolumeDeletion prompts the user for confirmation before removing
@@ -111,7 +161,7 @@ func confirmVolumeDeletion(in io.Reader, out io.Writer) (bool, error) {
 		// Safety: refuse to delete volumes when we have no way to prompt.
 		return false, nil
 	}
-	fmt.Fprint(out, "Delete all volume data? [y/N] ")
+	fmt.Fprint(out, "Delete all volume data, .credentials and .env? [y/N] ")
 	reader := bufio.NewReader(in)
 	line, err := reader.ReadString('\n')
 	if err != nil && err != io.EOF {
@@ -122,18 +172,27 @@ func confirmVolumeDeletion(in io.Reader, out io.Writer) (bool, error) {
 }
 
 // printDownSummary writes the one-line status summary for the user.
+// deleted holds the generated credential file names that were removed on the
+// --volumes path; it is nil on every other path.
 // Formats:
 //   - `No running services. Nothing to do.` (no-op path).
 //   - `Stopped N containers. Volumes preserved — run 'vibew down -v' to also remove data.`
 //   - `Stopped N containers and removed M volumes.` (--volumes path).
-func printDownSummary(result ports.DownResult, opts DownOptions, out io.Writer) {
-	if result.StoppedContainers == 0 && result.RemovedVolumes == 0 {
+//   - `Stopped N containers and removed M volumes. Deleted .credentials and .env —
+//     the next 'vibew dev' generates fresh credentials.` (--volumes path, files present).
+func printDownSummary(result ports.DownResult, opts DownOptions, deleted []string, out io.Writer) {
+	if result.StoppedContainers == 0 && result.RemovedVolumes == 0 && len(deleted) == 0 {
 		fmt.Fprintln(out, "No running services. Nothing to do.")
 		return
 	}
 	if opts.Volumes {
-		fmt.Fprintf(out, "Stopped %d containers and removed %d volumes.\n",
+		fmt.Fprintf(out, "Stopped %d containers and removed %d volumes.",
 			result.StoppedContainers, result.RemovedVolumes)
+		if len(deleted) > 0 {
+			fmt.Fprintf(out, " Deleted %s — the next 'vibew dev' generates fresh credentials.",
+				strings.Join(deleted, " and "))
+		}
+		fmt.Fprintln(out)
 		return
 	}
 	fmt.Fprintf(out, "Stopped %d containers. Volumes preserved — run 'vibew down -v' to also remove data.\n",
