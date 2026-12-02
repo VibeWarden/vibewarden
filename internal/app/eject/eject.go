@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/vibewarden/vibewarden/internal/app/proxycfg"
 	"github.com/vibewarden/vibewarden/internal/config"
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
@@ -76,6 +77,13 @@ func buildProxyConfig(cfg *config.Config, extraHandlers []ports.CaddyHandler) *p
 		ListenAddr:   fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port),
 		UpstreamAddr: fmt.Sprintf("%s:%d", cfg.Upstream.Host, cfg.Upstream.Port),
 		Version:      "ejected",
+		// Server-level hardening must survive the eject: without these the
+		// standalone proxy silently falls back to Caddy's own defaults
+		// (read/write timeouts off, 5m idle, no connection cap, 16 KiB
+		// headers) no matter what server: says in vibewarden.yaml (#1582).
+		ServerTimeouts: proxycfg.ServerTimeouts(cfg),
+		MaxConnections: cfg.Server.MaxConnections,
+		MaxHeaderBytes: cfg.Server.MaxHeaderBytes,
 		TLS: ports.TLSConfig{
 			Enabled:     cfg.TLS.Enabled,
 			Provider:    ports.TLSProvider(cfg.TLS.Provider),
