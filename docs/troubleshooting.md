@@ -553,7 +553,13 @@ in the schema. A typo, a removed key, or a rename — such as `docker_compose`
 
 The running sidecar is more forgiving: it loads unknown keys leniently for
 forward-compat (ADR-065) but logs a warning at boot naming them, because an
-ignored key means the setting has no effect:
+ignored key means the setting has no effect. With the default `log.format: json`:
+
+```json
+{"time":"2026-01-14T09:12:04.118Z","level":"WARN","msg":"unknown config key(s) ignored — check for typos, these settings have no effect","file":"/app/vibewarden.yaml","keys":["body_size.max_bytes"]}
+```
+
+The same event under `log.format: text`:
 
 ```
 level=WARN msg="unknown config key(s) ignored — check for typos, these settings have no effect" file=/app/vibewarden.yaml keys="[body_size.max_bytes]"

@@ -2,6 +2,8 @@ package config_test
 
 import (
 	"bytes"
+	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -179,6 +181,46 @@ func TestWarnUnknownKeys(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestWarnUnknownKeys_JSONShape pins the warning as it appears under the
+// default log.format: json, which is the form documented in
+// docs/troubleshooting.md. A rename of the msg or of the file/keys attributes
+// makes the documented example wrong, so it is asserted field by field.
+func TestWarnUnknownKeys_JSONShape(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vibewarden.yaml")
+	if err := os.WriteFile(path, []byte("body_size:\n  max_bytes: 1048576\n"), 0o600); err != nil {
+		t.Fatalf("writing config: %v", err)
+	}
+
+	var logBuf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&logBuf, &slog.HandlerOptions{Level: slog.LevelDebug}))
+
+	config.WarnUnknownKeys(&config.Config{SourceFile: path}, logger)
+
+	var got struct {
+		Level string   `json:"level"`
+		Msg   string   `json:"msg"`
+		File  string   `json:"file"`
+		Keys  []string `json:"keys"`
+	}
+	if err := json.Unmarshal(logBuf.Bytes(), &got); err != nil {
+		t.Fatalf("unmarshalling log line %q: %v", logBuf.String(), err)
+	}
+
+	if got.Level != "WARN" {
+		t.Errorf("level = %q, want %q", got.Level, "WARN")
+	}
+	wantMsg := "unknown config key(s) ignored — check for typos, these settings have no effect"
+	if got.Msg != wantMsg {
+		t.Errorf("msg = %q, want %q", got.Msg, wantMsg)
+	}
+	if got.File != path {
+		t.Errorf("file = %q, want %q", got.File, path)
+	}
+	if len(got.Keys) != 1 || got.Keys[0] != "body_size.max_bytes" {
+		t.Errorf("keys = %v, want %v", got.Keys, []string{"body_size.max_bytes"})
 	}
 }
 
