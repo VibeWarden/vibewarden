@@ -77,3 +77,30 @@ func TestAddCommandsHaveNoMapRoundTrips(t *testing.T) {
 		)
 	}
 }
+
+// TestAddHelpText_NoStaleDevWorkflowHints guards issue #1537, item 3: the
+// `vibew add <feature>` help text must point at the supported dev workflow
+// (`vibew dev`), not at raw `docker compose up <service>` invocations against
+// a compose file the user does not own — it lives under .vibewarden/generated/
+// and is regenerated on every run.
+func TestAddHelpText_NoStaleDevWorkflowHints(t *testing.T) {
+	features := []string{"auth", "admin", "metrics", "rate-limiting", "tls", "waf"}
+
+	for _, feature := range features {
+		t.Run(feature, func(t *testing.T) {
+			help := helpText(t, "add", feature)
+			if strings.Contains(help, "docker compose up") {
+				t.Errorf("`vibew add %s --help` tells the user to run `docker compose up` — use `vibew dev` instead:\n%s", feature, help)
+			}
+		})
+	}
+}
+
+// TestAddAuthHelpText_PointsAtVibewDev asserts the positive half of the same
+// requirement: the auth next-steps list names `vibew dev`.
+func TestAddAuthHelpText_PointsAtVibewDev(t *testing.T) {
+	help := helpText(t, "add", "auth")
+	if !strings.Contains(help, "vibew dev") {
+		t.Errorf("`vibew add auth --help` should point at `vibew dev`:\n%s", help)
+	}
+}

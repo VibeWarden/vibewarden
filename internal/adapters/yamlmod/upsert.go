@@ -71,8 +71,9 @@ func (b *DiffBuilder) Build(file string) scaffold.Diff {
 // changes on the supplied DiffBuilder. The returned Diff is built from that
 // builder and carries the absolute file path.
 //
-// Comments, key ordering, and blank lines present in the original file are
-// preserved by yaml.v3's node-based marshaller.
+// Comments and key ordering present in the original file are preserved by
+// yaml.v3's node-based marshaller; blank lines are restored afterwards by
+// preserveBlankLines, which yaml.v3 itself does not record.
 func UpsertFields(
 	path string,
 	seed SeedFactory,
@@ -83,8 +84,10 @@ func UpsertFields(
 	data, readErr := os.ReadFile(path) //nolint:gosec // path is a vibewarden.*.yaml resolved from project root
 	var doc yaml.Node
 	var root *yaml.Node
+	var src []byte
 	switch {
 	case readErr == nil:
+		src = data
 		if err := yaml.Unmarshal(data, &doc); err != nil {
 			return scaffold.Diff{}, fmt.Errorf(
 				"parsing %s: %w — run `vibew validate` to see details and fix by hand",
@@ -115,7 +118,9 @@ func UpsertFields(
 		return scaffold.Diff{}, err
 	}
 
-	if err := writeDoc(path, &doc); err != nil {
+	preserveBlankLines(src, root)
+
+	if err := writeDoc(path, &doc, src); err != nil {
 		return scaffold.Diff{}, err
 	}
 
@@ -124,11 +129,12 @@ func UpsertFields(
 
 // writeDoc marshals doc and writes the result to path atomically. It
 // preserves document-level head and foot comments (which is where yaml.v3
-// attaches trailing commented-out stanzas).
-func writeDoc(path string, doc *yaml.Node) error {
-	data, err := yaml.Marshal(doc)
+// attaches trailing commented-out stanzas) and writes with the indentation of
+// src, the bytes doc was parsed from (nil for a new file: 2 spaces).
+func writeDoc(path string, doc *yaml.Node, src []byte) error {
+	data, err := encodeDoc(doc, src)
 	if err != nil {
-		return fmt.Errorf("marshaling yaml: %w", err)
+		return err
 	}
 
 	tmp := path + ".tmp"

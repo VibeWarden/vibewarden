@@ -333,7 +333,13 @@ components:
             $ref: "#/components/schemas/UserResponse"
         total:
           type: integer
-          description: Total number of users across all pages. -1 when unknown.
+          description: >-
+            Total number of users across all pages. Exact when the returned
+            page is short but not empty (a short page is the last page), and
+            when page 1 comes back empty (there are no users: 0). -1 when the
+            count is genuinely unknown because the identity provider reports no
+            total: a full page, which may have more users beyond it, or an
+            empty page after the first, which may be a request past the end.
           example: 42
         page:
           type: integer

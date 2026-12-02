@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 
 	"github.com/vibewarden/vibewarden/internal/adapters/kratos"
@@ -462,4 +463,57 @@ func TestAdminAdapter_DeactivateUser_NetworkError(t *testing.T) {
 func TestAdminAdapter_ImplementsUserAdminInterface(t *testing.T) {
 	// Compile-time assertion: AdminAdapter must satisfy ports.UserAdmin.
 	var _ ports.UserAdmin = (*kratos.AdminAdapter)(nil)
+}
+
+// TestAdminAdapter_ListUsers_Total is issue #1537, item 4:
+// GET /_vibewarden/admin/users reported "total": -1 for an empty list, where
+// the answer is plainly 0. Kratos returns no total count, but a non-empty
+// short page is the last page, which makes the count exact. A full page, and
+// an empty page past the first (which may be a request beyond the end), leave
+// the total unknown (-1), as documented on ports.PaginatedUsers.Total.
+func TestAdminAdapter_ListUsers_Total(t *testing.T) {
+	tests := []struct {
+		name      string
+		page      int
+		perPage   int
+		identityN int
+		wantTotal int
+	}{
+		{"empty list is zero, not -1", 1, 20, 0, 0},
+		{"short first page is exact", 1, 20, 3, 3},
+		{"short later page counts full pages before it", 3, 20, 5, 45},
+		{"full page leaves the total unknown", 1, 20, 20, -1},
+		{"empty later page is unknown, not an offset", 2, 10, 0, -1},
+		{"page far past the end does not fabricate a total", 50, 20, 0, -1},
+		{"default per_page with empty list", 0, 0, 0, 0},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			fixtures := make([]map[string]any, 0, tt.identityN)
+			for i := 0; i < tt.identityN; i++ {
+				fixtures = append(fixtures, identityFixture(
+					"id-"+strconv.Itoa(i),
+					"user"+strconv.Itoa(i)+"@example.com",
+					"active",
+				))
+			}
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(fixtures)
+			}))
+			defer srv.Close()
+
+			adapter := kratos.NewAdminAdapter(srv.URL, 0, newTestLogger())
+			result, err := adapter.ListUsers(context.Background(), ports.Pagination{Page: tt.page, PerPage: tt.perPage})
+			if err != nil {
+				t.Fatalf("ListUsers() error = %v", err)
+			}
+			if result.Total != tt.wantTotal {
+				t.Errorf("Total = %d, want %d (page=%d per_page=%d, %d identities returned)",
+					result.Total, tt.wantTotal, tt.page, tt.perPage, tt.identityN)
+			}
+		})
+	}
 }

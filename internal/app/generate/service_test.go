@@ -3046,3 +3046,51 @@ func TestGenerate_ResourceLimits_ComposeStaysValidYAML(t *testing.T) {
 		}
 	}
 }
+
+// TestGenerate_OverrideRelativePathsResolveFromWorkingDir pins the documented
+// contract from issue #1537, item 5: a relative overrides.* path resolves from
+// the directory vibew runs in (the project root), NOT from the output
+// directory .vibewarden/generated/. vibewarden.reference.yaml, the schema and
+// docs/configuration.md all state this; this test is what keeps them honest.
+func TestGenerate_OverrideRelativePathsResolveFromWorkingDir(t *testing.T) {
+	projectRoot := t.TempDir()
+	outputDir := filepath.Join(projectRoot, ".vibewarden", "generated")
+	if err := os.MkdirAll(outputDir, 0o750); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	const fromRoot = "# compose override living in the project root"
+	if err := os.WriteFile(filepath.Join(projectRoot, "compose.override.yml"), []byte(fromRoot), 0o600); err != nil {
+		t.Fatalf("writing project-root override: %v", err)
+	}
+	// A decoy with the same relative name inside the output directory: if path
+	// resolution were output-dir-relative, this is the file that would win.
+	if err := os.WriteFile(filepath.Join(outputDir, "compose.override.yml"), []byte("# decoy"), 0o600); err != nil {
+		t.Fatalf("writing decoy override: %v", err)
+	}
+
+	origDir, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("getwd: %v", err)
+	}
+	if err := os.Chdir(projectRoot); err != nil {
+		t.Fatalf("chdir: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(origDir) })
+
+	svc := generate.NewService(&fakeRenderer{})
+	cfg := minimalConfig()
+	cfg.Overrides.ComposeFile = "./compose.override.yml"
+
+	if err := svc.Generate(context.Background(), cfg.ToGeneratorInput(), outputDir); err != nil {
+		t.Fatalf("Generate() unexpected error: %v", err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(outputDir, "docker-compose.yml"))
+	if err != nil {
+		t.Fatalf("reading docker-compose.yml: %v", err)
+	}
+	if string(data) != fromRoot {
+		t.Errorf("relative overrides.compose_file resolved to %q, want the project-root file %q", string(data), fromRoot)
+	}
+}

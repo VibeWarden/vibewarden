@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -400,5 +401,45 @@ func TestArtifact_AddTLSPlusBundle_NoBracketedPlaceholders(t *testing.T) {
 		if !strings.Contains(readme, wantSSHTarget) {
 			t.Errorf("bundle README.md must contain %q\nREADME:\n%s", wantSSHTarget, readme)
 		}
+	}
+}
+
+// TestArtifact_OverridePathDocsMatchCode is issue #1537, item 5: the config
+// files vibew emits claimed that overrides.* paths are relative to
+// .vibewarden/generated/, while internal/app/generate reads them relative to
+// the working directory. The docs were aligned with the code; this guard stops
+// the false claim from coming back.
+//
+// The behavioural half lives in
+// internal/app/generate: TestGenerate_OverrideRelativePathsResolveFromWorkingDir.
+func TestArtifact_OverridePathDocsMatchCode(t *testing.T) {
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatalf("Getwd: %v", err)
+	}
+	repoRoot := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
+
+	// Files that document the overrides section to users or agents.
+	targets := []string{
+		filepath.Join(repoRoot, "internal", "cli", "templates", "init-vibewarden.yaml.tmpl"),
+		filepath.Join(repoRoot, "internal", "cli", "templates", "vibewarden.yaml.tmpl"),
+		filepath.Join(repoRoot, "vibewarden.reference.yaml"),
+		filepath.Join(repoRoot, "docs", "configuration.md"),
+		filepath.Join(repoRoot, "schema", "v1", "config.json"),
+	}
+
+	// The false claim, as it was worded, plus the generic shape of it.
+	forbidden := regexp.MustCompile(`(?i)paths are relative to the\s*\n?#?\s*\.vibewarden/generated`)
+
+	for _, path := range targets {
+		t.Run(filepath.Base(path), func(t *testing.T) {
+			data, err := os.ReadFile(path) //nolint:gosec // path is built from the repo root
+			if err != nil {
+				t.Fatalf("reading %s: %v", path, err)
+			}
+			if forbidden.Match(data) {
+				t.Errorf("%s claims overrides.* paths are relative to .vibewarden/generated/ — they resolve from the working directory (project root)", path)
+			}
+		})
 	}
 }

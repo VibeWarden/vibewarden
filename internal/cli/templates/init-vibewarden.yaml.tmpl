@@ -48,8 +48,9 @@ rate_limit:
     - "/health"
 
 # Escape hatches — uncomment to supply hand-crafted config files instead of
-# relying on VibeWarden's runtime generation. Paths are relative to the
-# .vibewarden/generated/ directory.
+# relying on VibeWarden's runtime generation. Relative paths are resolved from
+# the directory you run vibew from (the project root, next to this file) — not
+# from .vibewarden/generated/.
 #
 # overrides:
 #   kratos_config: ""      # path to a custom kratos.yml

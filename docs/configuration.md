@@ -865,6 +865,11 @@ Escape hatches for advanced users. All fields are optional.
 | `overrides.compose_file` | string | Path to a custom `docker-compose.yml` file |
 | `overrides.identity_schema` | string | Path to a custom Kratos identity schema JSON file |
 
+Relative paths in this section are resolved from the directory you run `vibew`
+from — the project root, where `vibewarden.yaml` lives. They are **not**
+resolved from `.vibewarden/generated/`, even though that is where the resulting
+files are written.
+
 ---
 
 ## Full example `vibewarden.yaml`

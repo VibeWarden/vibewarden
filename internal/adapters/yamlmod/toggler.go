@@ -64,10 +64,11 @@ func (t *Toggler) ReadFeatures(_ context.Context, path string) (*scaffold.Featur
 // returned Diff lists the fields this call added or changed so that the CLI
 // can render a precise summary.
 func (t *Toggler) EnableFeature(_ context.Context, path string, feature scaffold.Feature, opts scaffold.FeatureOptions) (scaffold.Diff, error) {
-	root, err := readNode(path)
+	doc, src, err := readDoc(path)
 	if err != nil {
 		return scaffold.Diff{}, err
 	}
+	root := doc.Content[0]
 
 	builder := NewDiffBuilder()
 
@@ -132,7 +133,9 @@ func (t *Toggler) EnableFeature(_ context.Context, path string, feature scaffold
 		return scaffold.Diff{}, fmt.Errorf("unknown feature %q", feature)
 	}
 
-	if err := writeNode(path, root); err != nil {
+	preserveBlankLines(src, root)
+
+	if err := writeDoc(path, doc, src); err != nil {
 		return scaffold.Diff{}, err
 	}
 	return builder.Build(path), nil
@@ -142,51 +145,52 @@ func (t *Toggler) EnableFeature(_ context.Context, path string, feature scaffold
 // YAML node helpers
 // --------------------------------------------------------------------------
 
-// readNode reads the YAML file at path and returns its document root mapping
-// node. Returns scaffold.ErrConfigNotFound when the file does not exist.
-func readNode(path string) (*yaml.Node, error) {
+// readDoc reads the YAML file at path and returns its document node together
+// with the raw source bytes it was parsed from. The document node is always
+// returned with exactly one content child (the root mapping), which is an
+// empty mapping when the file was empty.
+//
+// The document node — not just the root mapping — is returned because yaml.v3
+// attaches a trailing commented-out stanza (the "Escape hatches" block written
+// by `vibew init`) to the document's FootComment. Rebuilding a fresh document
+// around the root mapping drops it.
+//
+// The source bytes are returned so callers can restore the original blank-line
+// layout via preserveBlankLines before writing back.
+//
+// Returns scaffold.ErrConfigNotFound when the file does not exist.
+func readDoc(path string) (*yaml.Node, []byte, error) {
 	data, err := os.ReadFile(path) //nolint:gosec // path is the vibewarden.yaml config file resolved from project root
 	if err != nil {
 		if os.IsNotExist(err) {
-			return nil, fmt.Errorf("%w: %s", scaffold.ErrConfigNotFound, path)
+			return nil, nil, fmt.Errorf("%w: %s", scaffold.ErrConfigNotFound, path)
 		}
-		return nil, fmt.Errorf("reading %s: %w", path, err)
+		return nil, nil, fmt.Errorf("reading %s: %w", path, err)
 	}
 
 	var doc yaml.Node
 	if err := yaml.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("parsing %s: %w", path, err)
+		return nil, nil, fmt.Errorf("parsing %s: %w", path, err)
 	}
 
 	if doc.Kind == yaml.DocumentNode && len(doc.Content) > 0 {
-		return doc.Content[0], nil
+		return &doc, data, nil
 	}
-	// Return an empty mapping node when file was empty.
-	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}, nil
+	// Wrap an empty mapping node when the file was empty.
+	return &yaml.Node{
+		Kind:    yaml.DocumentNode,
+		Content: []*yaml.Node{mappingNode()},
+	}, data, nil
 }
 
-// writeNode marshals root back to a document node and writes it to path
-// atomically (temp file + rename) using 0o644 permissions.
-func writeNode(path string, root *yaml.Node) error {
-	doc := &yaml.Node{
-		Kind:    yaml.DocumentNode,
-		Content: []*yaml.Node{root},
-	}
-
-	data, err := yaml.Marshal(doc)
+// readNode reads the YAML file at path and returns its document root mapping
+// node. Returns scaffold.ErrConfigNotFound when the file does not exist.
+func readNode(path string) (*yaml.Node, error) {
+	doc, _, err := readDoc(path)
 	if err != nil {
-		return fmt.Errorf("marshaling yaml: %w", err)
+		return nil, err
 	}
-
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, permConfig); err != nil {
-		return fmt.Errorf("writing temp file: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("renaming temp file: %w", err)
-	}
-	return nil
+	return doc.Content[0], nil
 }
 
 // mappingPairs iterates over a MappingNode's key/value pairs.
