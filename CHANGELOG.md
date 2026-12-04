@@ -12,6 +12,10 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+### Security
+
+- **chore(deps): OpenTelemetry Go 1.47 -> 1.48 for GHSA-g3pw-h497-xqr9.** `otel`, `metric`, `trace`, `log`, `sdk`, `sdk/metric`, `sdk/log` and the OTLP HTTP metric/trace exporters go to 1.48.0, `otlploghttp` to 0.24.0, `exporters/prometheus` to 0.70.0. The advisory is the reason: the OTLP exporters and SDK could echo credentials (headers, endpoint userinfo, malformed env values) into diagnostics, and VibeWarden passes `telemetry.otlp.headers` straight into `otlpmetrichttp.WithHeaders`, so an auth token there could reach the logs on a malformed value. Release notes checked against the code: the `otel/log/global` package that moved to a deprecated compat module is not imported (the `LoggerProvider` is injected into the `otelslog` bridge); the exporters are built with `WithEndpointURL` and no `WithInsecure`, and nothing reads `OTEL_EXPORTER_OTLP_INSECURE`, so the new rule that an `https://` scheme beats that variable only makes a stray env setting safer; `TracerProvider.Shutdown` now waits for in-flight span processor calls, and ours is only called from the plugin's `Stop`, never from inside a processor; `resource.New` sets no schema URL, so the SDK's move to semconv v1.45.0 cannot conflict with our `semconv/v1.26.0` attributes. The HTTP exporters switch from `proto/otlp` to `proto/slim/otlp` and drop their gRPC dependency, wire format unchanged. MVS also moves indirects: `prometheus/common` 0.74.0 (new ABNF OpenMetrics parsers in `expfmt`; nothing here imports it directly), `grpc` 1.85.0, `x/oauth2` 0.38.0. New module paths, all approved licenses: `cenkalti/backoff/v7` (MIT), `pandatix/go-abnf` (MIT), `go.opentelemetry.io/proto/slim/otlp` and the `otel/log/global` compat module (Apache-2.0). No code changes were needed. Dependabot had not proposed this yet (1.48.0 was published 2026-12-03).
+
 ## [v0.24.0] - 2026-12-03
 
 ### Added
