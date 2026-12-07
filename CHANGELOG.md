@@ -12,6 +12,10 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+### Changed
+
+- **chore(deps): batch 2026-12-07 (supersedes #1622, #1623, #1624, #1625).** OpenTelemetry Go 1.47.0 -> 1.48.0 (exporters `otlploghttp` 0.24.0, `prometheus` 0.70.0) with `contrib/bridges/otelslog` 0.21.0 -> 0.21.1. 1.48 moves `otel/log/global` to a deprecated compatibility module; we never import it, so no code change. New module paths, all approved licenses: `cenkalti/backoff/v7` (MIT, `otlploghttp` retry), `go.opentelemetry.io/proto/slim/otlp` (Apache-2.0, `otlploghttp`), `pandatix/go-abnf` (MIT, via `prometheus/common` 0.74). `grafana/loki` 3.7.10 -> 3.7.11 at both pin sites (dev compose and generated compose template; Dependabot's PR touched only the first): bug fixes and a containerd security bump, image config unchanged (user 10001, `/usr/bin/loki`). Examples only: `modernc.org/sqlite` 1.63.0 -> 1.64.0 in `examples/demo-app` (1.64.1 is in its changelog but not tagged yet) and `next` 16.4.6 -> 16.5.0 in `examples/nextjs`.
+
 ## [v0.24.0] - 2026-12-03
 
 ### Added
