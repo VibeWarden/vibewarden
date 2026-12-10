@@ -12,6 +12,10 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+### Changed
+
+- **chore(deps): batch 2026-12-09 (Go 1.27.5, `golang.org/x/net` 0.65.0, `golang.org/x/term` 0.49.0).** Security release, not yet proposed by Dependabot (Go 1.27.5 and `x/net` 0.64.0 shipped 2026-12-08). Go 1.27.4 -> 1.27.5 at every pin site (`go.mod` toolchain, `Dockerfile` builder `golang:1.27.5-alpine`, the three `go-version` lines in `ci.yml`, `release.yml` and `release-dryrun.yml`): security fixes to `encoding/json`, `mime`, `mime/multipart` and `net/http`, all on the sidecar's request path (`mime.ParseMediaType` backs `waf.body_scan`, ADR-116), plus bug fixes to `crypto/tls`, `net/http` and the runtime. The builder image was checked to exist on Docker Hub before the bump. `x/net` 0.63.0 -> 0.64.0 fixes CVE-2026-97047 (O(N^2) trailer deduplication in the `x/net/http2` server) and bounds Punycode work in `idna`; the `quic` stream-retire fix does not reach us. It raises `x/crypto` 0.59.0 -> 0.60.0 (indirect): `nacl/box` now rejects low-order public keys, `ssh` no longer re-checks an accepted host key on re-key and gains ML-DSA algorithms (we use neither package directly). `x/net` 0.65.0 and `x/term` 0.49.0 followed on 2026-12-10 as the monthly `golang.org/x` sync: no code change in either, they only raise `x/crypto` to 0.61.0 (also dependency-only), `x/sys` to 0.51.0 (Linux `unix` fixes: `SetMemPolicy` maxnode, abstract socket path length) and `x/text` to 0.45.0, which fixes an infinite loop in `idna` `CheckJoiners`; `x/text` reaches the binary through `santhosh-tekuri/jsonschema` (`x/text/language`), not through `idna`. No API change touches our code, no new module paths, licenses unchanged (BSD-3-Clause).
+
 ## [v0.24.1] - 2026-12-08
 
 ### Changed
