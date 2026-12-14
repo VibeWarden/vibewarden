@@ -12,6 +12,10 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+### Changed
+
+- **chore(deps): batch 2026-12-14 (supersedes #1630, #1631, #1632, #1633, #1634, #1635, #1636).** `grafana/grafana` 13.3.2 -> 13.4.0 at both pin sites (dev compose and generated compose template; Dependabot's PR touched only the first): fixes CVE-2026-88965. The one breaking change, dropping the deprecated `alertId` annotations query parameter, does not reach the generated stack (we provision a dashboard and datasources, never query annotations by alert); the Jaeger *exporter* deprecation is Grafana's own tracing, not our Jaeger datasource. Image config checked against 13.3.2: identical (user 472, `/run.sh`, same provisioning paths). `curlimages/curl` 8.23.0 -> 8.24.0 at both pin sites: still `curl_user` uid 100 with `/bin/sh` and an executable `/entrypoint.sh`, which `seed-users.sh` depends on (#1346); the image is now built on Alpine 3.25. `alpine` 3.24 -> 3.25 in the sidecar `Dockerfile`, `Dockerfile.goreleaser`, `examples/demo-app/Dockerfile` and `test/egress`: the runtime `apk upgrade && apk add ca-certificates wget libcrypto3>=3.5.7-r0 libssl3>=3.5.7-r0` step was run against `alpine:3.25` and resolves (OpenSSL 3.5.10, busybox 1.38.0, musl 1.2.6); the stale "alpine:3.23" wording in the two Dockerfile comments now refers to the base tag generically. Test-only: `moby/moby/api` 1.57.0 -> 1.57.1, documentation and missing `Service.UpdateStatus` rollback states, nothing touching the `container`/`mount` types we use. Examples only: `next` 16.5.0 -> 16.5.1 in `examples/nextjs` (backport release, no advisories). No new module paths, licenses unchanged. `docs/upgrading.md` gains a Grafana 13.4 entry.
+
 ## [v0.24.2] - 2026-12-10
 
 ### Changed
