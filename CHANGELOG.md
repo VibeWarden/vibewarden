@@ -12,6 +12,8 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+## [v0.24.3] - 2026-12-16
+
 ### Changed
 
 - **chore(deps): `smallstep/certificates` 0.30.2 -> 0.31.0 and `go.step.sm/crypto` 0.91.1 -> 0.96.0 (indirect, via Caddy), dropping `go-jose/v3`.** govulncheck reports GO-2026-6810, -6811, -6812 and -6813 in `go-jose/v3` 3.0.5 as called (JWK RSA parsing DoS and a CBC-HMAC panic, traced from `caddy.Adapter.Reload` and the rate-limit handler through smallstep's provisioner code), with no fixed v3 release; this kept the required `Go Vulnerability Check` red on every PR since 2026-12-14. The 2026-11-28 batch rejected `go.step.sm/crypto` 0.92.0 because `smallstep/certificates` 0.30.2 did not compile against its v4-based `jose` package; 0.31.0 (released 2026-12-15) does, so both move together and `go-jose/v3` leaves the module graph. govulncheck now reports no vulnerabilities. 0.31.0 also changes the default key type for CAs created by its `pki` package to P-384, but that package is not linked into our binary (Caddy's internal CA generates its own roots), so `self-signed` certificates are unchanged. `go mod tidy` carried along the coupled minor bumps (`grpc` 1.86.0, `google.golang.org/api` 0.318.0, `otelhttp` 0.72.0, `go-oidc` 3.22.0, `fxamacker/cbor` 2.10.0, smallstep `pkcs7`, `scep`, `cli-utils`). One new module path, `smallstep/android-attestation` (Apache-2.0).
