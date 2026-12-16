@@ -225,7 +225,7 @@ services:
   # Re-run after "docker compose down -v" to regenerate credentials.
   # --------------------------------------------------------------------------
   openbao-bootstrap:
-    image: curlimages/curl:8.23.0
+    image: curlimages/curl:8.24.0
     container_name: vibewarden-openbao-bootstrap
     environment:
       BAO_ADDR: http://openbao:8200
@@ -323,7 +323,7 @@ services:
     # grafana/grafana, not grafana/grafana-oss: Grafana Labs stopped publishing
     # grafana-oss after 13.0.2, so that pin froze while 13.0.x security
     # releases shipped only under this name (same Open Source edition).
-    image: grafana/grafana:13.3.2
+    image: grafana/grafana:13.4.0
     container_name: vibewarden-grafana
     profiles:
       - observability

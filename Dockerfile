@@ -37,10 +37,10 @@ RUN CGO_ENABLED=0 GOOS=linux go build \
 # Stage 2: runtime
 # ---------------------------------------------------------------------------
 # Alpine provides wget for Docker healthchecks while remaining lightweight.
-FROM alpine:3.24
+FROM alpine:3.25
 
 # `apk upgrade` pulls the latest patch versions of the base packages so the
-# shipped image picks up CVE fixes released after the alpine:3.23 tag was
+# shipped image picks up CVE fixes released after the alpine base tag was
 # cut. libcrypto3/libssl3 are upgraded to >=3.5.7-r0 to close
 # CVE-2026-45447 (OpenSSL heap use-after-free in PKCS7_verify). The explicit
 # version floor also busts any stale `apk upgrade` build-cache layer that

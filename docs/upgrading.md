@@ -409,6 +409,17 @@ behaviours. No config change is required for either.
 
 ---
 
+### Observability stack: Grafana 13.4 (v0.24.3)
+
+The generated compose file now pins `grafana/grafana:13.4.0`, which fixes
+CVE-2026-88965. This only affects projects running the `observability` profile.
+Regenerate to pick it up. As with earlier minors, Grafana migrates the
+`grafana-data` volume forward on first start, so going back to 13.3 needs a fresh
+volume. If you call Grafana's annotations API yourself, the deprecated `alertId`
+query parameter is gone; use `alertUID`.
+
+---
+
 ### Observability stack: Grafana 13.3 (v0.24.0)
 
 The generated compose file now pins `grafana/grafana:13.3.2`, which carries eighteen
