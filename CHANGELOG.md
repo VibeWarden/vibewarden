@@ -12,6 +12,8 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+## [v0.24.4] - 2026-12-18
+
 ### Changed
 
 - **chore(deps): batch 2026-12-18 (`prom/prometheus` v3.16.0 -> v3.17.0).** Security release, not yet proposed by Dependabot (released 2026-12-11; the 2026-12-14 run did not pick it up). Moved at both pin sites (dev compose and generated compose template). 3.17.0 fixes an open redirect in the UI's `/graph` compatibility redirect, which is reachable on the generated stack's published Prometheus port, and rebuilds on Go 1.26.10 and `golang.org/x/net` 0.62.0 for CVE-2026-111943, CVE-2026-78661 and CVE-2026-97045. Of the `[CHANGE]` entries none reaches us: we use no Kubernetes SD, no `otlp-deltatocumulative` flag, no `info()` queries, no relabelling of `__type__`, and no alerting rules. Image config checked against v3.16.0: identical (user `nobody`, entrypoint `/bin/prometheus`, port 9090, busybox `/bin/wget` still present for the healthcheck). The generated template's flags (including `--web.console.*`) start the server cleanly, `/-/healthy` answers, and `promtool check config` from the new image accepts the generated `prometheus.yml`. `docs/upgrading.md` gains a Prometheus 3.17 entry.
