@@ -409,6 +409,16 @@ behaviours. No config change is required for either.
 
 ---
 
+### Observability stack: Prometheus 3.17 (v0.24.4)
+
+The generated compose file now pins `prom/prometheus:v3.17.0`, which fixes an
+open redirect in the Prometheus UI and ships Go and `golang.org/x/net` security
+fixes. This only affects projects running the `observability` profile.
+Regenerate to pick it up. The generated `prometheus.yml` and the container
+command are unchanged.
+
+---
+
 ### Observability stack: Grafana 13.4 (v0.24.3)
 
 The generated compose file now pins `grafana/grafana:13.4.0`, which fixes
