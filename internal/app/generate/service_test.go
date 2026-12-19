@@ -2292,6 +2292,7 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 				// real bound a multiple of the VIBEWARDEN_PG_WAIT_SECONDS the
 				// failure message names.
 				"-t 1",
+				"VIBEWARDEN_PG_WAIT_SECONDS must be a whole number",
 			},
 		},
 	}

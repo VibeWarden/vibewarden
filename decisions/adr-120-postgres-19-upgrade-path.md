@@ -318,7 +318,7 @@ have=$(cat "$LEGACY/PG_VERSION")
 # A second postmaster on one data directory corrupts it, and the shared-memory
 # interlock cannot see a process in another container.
 if [ -e "$LEGACY/postmaster.pid" ] && [ "${VIBEWARDEN_PG_FORCE_EXPORT:-}" != "1" ]; then
-  fail "postmaster.pid present: another container may still have this volume. Run 'docker compose down' and retry. If the old stack crashed, re-run with VIBEWARDEN_PG_FORCE_EXPORT=1."
+  fail "postmaster.pid present: another container may still have this volume. Run 'docker compose down' and retry. If the old stack crashed, re-run with: docker compose --profile pg-upgrade run --rm -e VIBEWARDEN_PG_FORCE_EXPORT=1 kratos-db-export (the variable must be passed with -e; a shell prefix does not reach the container)."
 fi
 
 chown postgres:postgres "$DUMP"

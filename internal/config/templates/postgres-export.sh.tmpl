@@ -135,7 +135,7 @@ main() {
   # is the only guard that exists. It is also the one way this design can
   # damage the source cluster.
   if [ -e "$LEGACY/postmaster.pid" ] && [ "${VIBEWARDEN_PG_FORCE_EXPORT:-}" != "1" ]; then
-    fail "$LEGACY/postmaster.pid is present: another container may still have this volume mounted and running. Run 'docker compose down' and retry. If the old stack crashed and you are sure nothing is using the volume, re-run with VIBEWARDEN_PG_FORCE_EXPORT=1."
+    fail "$LEGACY/postmaster.pid is present: another container may still have this volume mounted and running. Run 'docker compose down' and retry. If the old stack crashed and you are sure nothing is using the volume, re-run with: docker compose --profile pg-upgrade run --rm -e VIBEWARDEN_PG_FORCE_EXPORT=1 kratos-db-export (the variable must be passed with -e; a shell prefix does not reach the container)."
   fi
 
   # A fresh named volume is created root-owned, and the server runs as uid 70,

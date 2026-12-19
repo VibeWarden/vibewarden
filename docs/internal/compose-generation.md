@@ -102,7 +102,7 @@ on a half-migrated or root-owned store.
 
 When the generated stack owns its database, the template emits two one-shot services
 alongside `kratos-db` and writes the two scripts they bind-mount into `<bundle>/postgres/`
-(mode `0750`):
+(mode `0755`):
 
 - **kratos-db-import** — always present, runs the *live* image so it costs no extra pull.
   On a fresh stack it exits 0. On a stack whose data is still on the previous major it

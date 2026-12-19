@@ -103,6 +103,15 @@ if [ ! -s "$DUMP_FILE" ]; then
   fail "the export is marked complete but $DUMP_FILE is missing or empty. Remove the kratos-db-dump volume and run the export again."
 fi
 
+# Validated here, after the short-circuits, so a bad value cannot stop a fresh
+# stack. Digits only and at most six of them: anything else either aborts the
+# arithmetic below with a raw shell error or overflows into a wait with no end.
+case "$WAIT_SECONDS" in
+  ''|*[!0-9]*|???????*)
+    fail "VIBEWARDEN_PG_WAIT_SECONDS must be a whole number of seconds between 0 and 999999, got '$WAIT_SECONDS'. Nothing was written."
+    ;;
+esac
+
 if ! wait_for_server; then
   fail "the PostgreSQL server at ${PGHOST:-the local socket} did not accept connections within ${WAIT_SECONDS}s, so the major-$legacy_major export was not restored. Nothing was written: your pre-upgrade data is still in the kratos-db-data volume and the export is still in kratos-db-dump. Check 'docker compose logs kratos-db' and bring the stack up again; on a slow host, raise the wait with VIBEWARDEN_PG_WAIT_SECONDS."
 fi
