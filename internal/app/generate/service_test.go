@@ -1394,10 +1394,10 @@ func TestGenerate_OtelCollector_ConfigContainsReceivers(t *testing.T) {
 		{"OTLP receiver", []byte("otlp:")},
 		{"OTLP HTTP endpoint", []byte("0.0.0.0:4318")},
 		{"Prometheus exporter endpoint", []byte("0.0.0.0:8889")},
-		{"Loki exporter endpoint", []byte("http://loki:3100/loki/api/v1/push")},
+		{"Loki OTLP exporter endpoint", []byte("http://loki:3100/otlp")},
 		{"metrics pipeline", []byte("metrics:")},
 		{"logs pipeline", []byte("logs:")},
-		{"batch processor", []byte("batch:")},
+		{"queue_batch processor", []byte("queue_batch:")},
 	}
 
 	for _, c := range checks {
@@ -1585,11 +1585,11 @@ func TestGenerate_Jaeger_OtelCollector_TracesPipeline(t *testing.T) {
 		desc    string
 		contain []byte
 	}{
-		{"Jaeger exporter section", []byte("otlp/jaeger:")},
+		{"Jaeger exporter section", []byte("otlp_grpc/jaeger:")},
 		{"Jaeger endpoint", []byte("jaeger:4317")},
 		{"traces pipeline", []byte("traces:")},
 		{"traces receivers", []byte("[otlp]")},
-		{"traces exporters referencing jaeger", []byte("[otlp/jaeger]")},
+		{"traces exporters referencing jaeger", []byte("[otlp_grpc/jaeger]")},
 	}
 
 	for _, c := range checks {

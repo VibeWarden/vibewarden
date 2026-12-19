@@ -28,7 +28,7 @@ name: {{ .ComposeProjectName }}
 #   prometheus      — Metrics collection (profile: observability)
 #   loki            — Log aggregation (profile: observability)
 #   promtail        — Log collector for non-VibeWarden containers (profile: observability)
-#   otel-collector  — OTel Collector: receives OTLP from VibeWarden, exports to Prometheus, Loki, and Jaeger (profile: observability)
+#   otel-collector  — OTel Collector: receives OTLP from VibeWarden, exports to Prometheus, Loki (over OTLP), and Jaeger (profile: observability)
 #   jaeger          — Distributed tracing backend (profile: observability)
 #   grafana         — Visualization (profile: observability)
 
@@ -401,7 +401,7 @@ services:
         condition: service_started
 
   otel-collector:
-    image: otel/opentelemetry-collector-contrib:0.123.0
+    image: otel/opentelemetry-collector-contrib:0.167.0
     profiles:
       - observability
     restart: unless-stopped
