@@ -827,6 +827,8 @@ vibew logs kratos-db --tail 100
 | Port 4433 / 4434 bound by another process | `lsof -i :4433` — stop the conflicting process |
 | Kratos schema migration failed with a Postgres auth error | `vibew logs kratos-migrate`: for `password authentication failed`, see [Kratos database migration failed — credential mismatch](#kratos-database-migration-failed-credential-mismatch) below. `vibew generate` does **not** fix this case; the stale `kratos-db` volume has to go |
 | Kratos schema migration failed for any other reason | `vibew logs kratos-migrate` — read the real cause, then run `vibew generate` and restart |
+| `kratos-migrate` never ran, and `kratos-db-import` exited 1 saying the data is still on major 17 | The upgrade guard (v0.26.0+) found a pre-upgrade Postgres volume and no export, so it held the stack off the empty new cluster. Nothing was written. Run the one-shot export: [PostgreSQL 17 → 19](upgrading.md#postgresql-17-19-v0260) |
+| `kratos-migrate` never ran, and `kratos-db-import` exited 1 saying the server "did not accept connections within *N*s" | A different case: the export exists, but `kratos-db` never accepted connections inside the wait. Re-running the export does not help. `vibew logs kratos-db --tail 100` for the real cause; if the host is merely slow, raise the bound with `VIBEWARDEN_PG_WAIT_SECONDS=300 vibew dev` |
 | Insufficient memory | Docker Desktop defaults to 2 GB RAM; increase to at least 4 GB in Docker Desktop → Settings → Resources |
 
 **Postgres stuck in a restart loop:**

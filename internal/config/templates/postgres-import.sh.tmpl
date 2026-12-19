@@ -41,7 +41,7 @@ query() {
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1" </dev/null
 }
 
-# How long to wait for the server before giving up, in one-second steps.
+# How long to wait for the server before giving up, as wall-clock seconds.
 WAIT_SECONDS=${VIBEWARDEN_PG_WAIT_SECONDS:-120}
 
 # Wait until the server actually answers, over the same transport psql will use
@@ -54,16 +54,20 @@ WAIT_SECONDS=${VIBEWARDEN_PG_WAIT_SECONDS:-120}
 # then a temporary server with `listen_addresses=''` — unix socket only — before
 # starting the real one, so a TCP connection in that window is refused outright
 # and `set -e` would abort the upgrade before a single row moved.
+#
+# The bound is wall-clock, not a loop count, and `-t 1` caps each attempt: a
+# refused connection returns at once (the init-phase case), but a connect that
+# hangs would otherwise sit in pg_isready's 3s default timeout, which would make
+# the real wait several times the number the failure message prints.
 wait_for_server() {
-  waited=0
-  while [ "$waited" -lt "$WAIT_SECONDS" ]; do
-    if pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q >/dev/null 2>&1; then
+  deadline=$(( $(date +%s) + WAIT_SECONDS ))
+  while :; do
+    if pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" -t 1 -q >/dev/null 2>&1; then
       return 0
     fi
-    waited=$((waited + 1))
+    [ "$(date +%s)" -lt "$deadline" ] || return 1
     sleep 1
   done
-  return 1
 }
 
 if [ -e "$RESTORED" ]; then
@@ -100,7 +104,7 @@ if [ ! -s "$DUMP_FILE" ]; then
 fi
 
 if ! wait_for_server; then
-  fail "the PostgreSQL server at ${PGHOST:-the local socket} did not accept connections within ${WAIT_SECONDS}s, so the major-$legacy_major export was not restored. Nothing was written: your pre-upgrade data is still in the kratos-db-data volume and the export is still in kratos-db-dump. Check 'docker compose logs kratos-db' and bring the stack up again."
+  fail "the PostgreSQL server at ${PGHOST:-the local socket} did not accept connections within ${WAIT_SECONDS}s, so the major-$legacy_major export was not restored. Nothing was written: your pre-upgrade data is still in the kratos-db-data volume and the export is still in kratos-db-dump. Check 'docker compose logs kratos-db' and bring the stack up again; on a slow host, raise the wait with VIBEWARDEN_PG_WAIT_SECONDS."
 fi
 
 # Restoring over a database that is already in use is the one irreversible step

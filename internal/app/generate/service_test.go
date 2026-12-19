@@ -2037,6 +2037,32 @@ func TestGenerate_Compose_KratosServicesPresent(t *testing.T) {
 // line), not a mention of it in a comment.
 var pgDumpAllCallRe = regexp.MustCompile(`(?m)^\s*pg_dumpall\b`)
 
+// healthcheckTestDirectiveRe matches the `test:` key of a compose healthcheck,
+// anchored at the start of a line so a `#` comment that happens to contain the
+// word cannot match. Asserting on the directive rather than on the surrounding
+// region is deliberate: the kratos-db healthcheck carries a six-line comment
+// that quotes both `pg_isready` and `-h 127.0.0.1`, so a region-wide
+// `bytes.Contains` is satisfied by the prose alone.
+var healthcheckTestDirectiveRe = regexp.MustCompile(`(?m)^[ \t]*test:[ \t]*.*$`)
+
+// shellCode returns src with every whole-line `#` comment removed, so an
+// assertion about a generated script matches its code and not the comment that
+// explains it. Both upgrade scripts document the flags and helpers they use
+// (`import.sh` mentions `pg_isready` in prose one line above the only call), so
+// matching the raw file would let a regression that deletes the code and keeps
+// the comment pass.
+func shellCode(src []byte) []byte {
+	lines := bytes.Split(src, []byte("\n"))
+	code := make([][]byte, 0, len(lines))
+	for _, line := range lines {
+		if bytes.HasPrefix(bytes.TrimLeft(line, " \t"), []byte("#")) {
+			continue
+		}
+		code = append(code, line)
+	}
+	return bytes.Join(code, []byte("\n"))
+}
+
 // localKratosConfig returns a Config whose generated stack owns its PostgreSQL
 // container: auth.mode kratos, Kratos managed locally, no external database URL.
 func localKratosConfig() *config.Config {
@@ -2103,7 +2129,11 @@ func TestGenerate_Postgres_LiveServiceUsesUpstreamMountLayout(t *testing.T) {
 // port cannot pass before the real postmaster is listening.
 //
 // This assertion is the deterministic half of the integration coverage: the
-// end-to-end test can only lose that race by chance, this one cannot.
+// end-to-end test can only lose that race by chance, this one cannot. It
+// therefore has to hold on the `test:` directive alone — the comment above it
+// in the template quotes `pg_isready -U kratos` and `-h 127.0.0.1` verbatim, so
+// an assertion over the whole healthcheck block is satisfied by the prose and a
+// regression to the socket probe would pass it.
 func TestGenerate_Postgres_HealthcheckProbesTCP(t *testing.T) {
 	compose := renderCompose(t, localKratosConfig())
 
@@ -2115,14 +2145,23 @@ func TestGenerate_Postgres_HealthcheckProbesTCP(t *testing.T) {
 	}
 	health := block[healthIdx:]
 
-	if !bytes.Contains(health, []byte("pg_isready")) {
-		t.Fatalf("kratos-db healthcheck must call pg_isready\nhealthcheck:\n%s", health)
+	directive := healthcheckTestDirectiveRe.Find(health)
+	if directive == nil {
+		t.Fatalf("kratos-db healthcheck has no test: directive\nhealthcheck:\n%s", health)
 	}
-	if !bytes.Contains(health, []byte("-h 127.0.0.1")) {
-		t.Errorf("kratos-db healthcheck must probe TCP (-h 127.0.0.1): a socket probe passes during the entrypoint's listen_addresses='' init phase, and kratos-db-import then connects over PGHOST and is refused\nhealthcheck:\n%s", health)
+
+	probe := []struct {
+		token  string
+		reason string
+	}{
+		{"pg_isready", "must call pg_isready"},
+		{"-h 127.0.0.1", "must probe TCP (-h 127.0.0.1): a socket probe passes during the entrypoint's listen_addresses='' init phase, and kratos-db-import then connects over PGHOST and is refused"},
+		{"-p 5432", "must name the port it probes"},
 	}
-	if !bytes.Contains(health, []byte("-p 5432")) {
-		t.Errorf("kratos-db healthcheck must name the port it probes\nhealthcheck:\n%s", health)
+	for _, p := range probe {
+		if !bytes.Contains(directive, []byte(p.token)) {
+			t.Errorf("kratos-db healthcheck %s\ntest directive:%s\nhealthcheck:\n%s", p.reason, directive, health)
+		}
 	}
 }
 
@@ -2159,6 +2198,10 @@ func TestGenerate_Postgres_UpgradeServices(t *testing.T) {
 		"kratos-db-data:/legacy:ro",
 		"./postgres/import.sh:/postgres/import.sh:ro",
 		"PGHOST: kratos-db",
+		// Without the pass-through, the documented
+		// `VIBEWARDEN_PG_WAIT_SECONDS=300 docker compose up -d` sets a host
+		// shell variable the container never sees.
+		"VIBEWARDEN_PG_WAIT_SECONDS: ${VIBEWARDEN_PG_WAIT_SECONDS:-}",
 		"kratos-db:\n        condition: service_healthy",
 		"kratos-db-export:",
 		"image: postgres:17-alpine  # vibewarden-legacy-pin",
@@ -2244,6 +2287,11 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 				// recovery, where no healthcheck gates it at all.
 				"wait_for_server",
 				"pg_isready",
+				// pg_isready's default connect timeout is 3s, so without -t 1
+				// an attempt that hangs rather than being refused makes the
+				// real bound a multiple of the VIBEWARDEN_PG_WAIT_SECONDS the
+				// failure message names.
+				"-t 1",
 			},
 		},
 	}
@@ -2265,9 +2313,13 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 			if err != nil {
 				t.Fatalf("reading postgres/%s: %v", tc.name, err)
 			}
+			// Comments are stripped first: both scripts explain the guards
+			// they carry, and the explanation quotes the same literals, so
+			// matching the raw file would pass on the prose alone.
+			code := shellCode(data)
 			for _, want := range tc.mustContain {
-				if !bytes.Contains(data, []byte(want)) {
-					t.Errorf("postgres/%s is missing %q:\n%s", tc.name, want, data)
+				if !bytes.Contains(code, []byte(want)) {
+					t.Errorf("postgres/%s is missing %q outside its comments:\n%s", tc.name, want, data)
 				}
 			}
 		})
@@ -2291,8 +2343,9 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 	if err != nil {
 		t.Fatalf("reading postgres/import.sh: %v", err)
 	}
-	wait := bytes.Index(importData, []byte("if ! wait_for_server"))
-	firstQuery := bytes.Index(importData, []byte(`query "select count(*) from pg_tables`))
+	importCode := shellCode(importData)
+	wait := bytes.Index(importCode, []byte("if ! wait_for_server"))
+	firstQuery := bytes.Index(importCode, []byte(`query "select count(*) from pg_tables`))
 	switch {
 	case wait < 0:
 		t.Errorf("import.sh never calls wait_for_server; the first query runs against a server that may still be in its init phase:\n%s", importData)

@@ -217,6 +217,10 @@ Changed:
       POSTGRES_USER: kratos
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGHOST: kratos-db
+      # How long import.sh waits for the new server, in seconds (default 120 when
+      # unset or empty). Interpolated, so a slow host can raise it on the same
+      # `docker compose up`; a bare shell variable never reaches the container.
+      VIBEWARDEN_PG_WAIT_SECONDS: ${VIBEWARDEN_PG_WAIT_SECONDS:-}
     volumes:
       - kratos-db-data:/legacy:ro        # pre-v0.26 data, read-only: detection only
       - kratos-db-dump:/dump             # export output + markers
@@ -266,13 +270,22 @@ first boot the official entrypoint runs `initdb` and then a *temporary* server s
 with `listen_addresses=''` — unix socket only — for `/docker-entrypoint-initdb.d`, stops
 it, and only then starts the real server on TCP. The previous `pg_isready -U kratos` had
 no `-h`, so it probed the socket and answered *"accepting connections"* during that
-window: compose marked `kratos-db` healthy, `kratos-db-import` started, and its first
-`psql` over `PGHOST` got `connection refused`, which under `set -eu` exits non-zero, so
-`kratos-migrate` never ran and the stack did not come up. Confirmed against
-`postgres:19-alpine` by holding the init phase open with a sleeping init script: the
-socket probe reported ready while `psql -h 127.0.0.1` was refused. `import.sh` also waits
-for the server itself before its first query, since a healthcheck does not gate a script
-someone runs by hand during a recovery.
+window: whenever a probe landed there, compose marked `kratos-db` healthy, `kratos-db-import`
+started, and its first `psql` over `PGHOST` got `connection refused`, which under `set -eu`
+exits non-zero, so `kratos-migrate` never ran and the stack came up with no identity service.
+
+This is a race, not a certainty: the first probe fires one `interval` (5s) after start with
+no `start_period`, so on a fast host init is usually over by then and the stack comes up
+fine. It was observed in CI, and the window widens with host load, image cold-start and the
+size of `/docker-entrypoint-initdb.d` — which makes it exactly the kind of failure that
+shows up on someone else's machine, on the one boot per stack that carries their data.
+Confirmed against `postgres:19-alpine` by holding the init phase open with a sleeping init
+script: the socket probe reported *"accepting connections"* (exit 0) while
+`pg_isready -h 127.0.0.1` reported *"no response"* and `psql -h 127.0.0.1` was refused.
+`import.sh` also waits for the server itself before its first query, since a healthcheck
+does not gate a script someone runs by hand during a recovery; that wait is bounded by
+wall-clock `VIBEWARDEN_PG_WAIT_SECONDS` (default 120) with `pg_isready -t 1`, so the bound
+the failure message prints is the bound the script keeps.
 
 `kratos-migrate`'s `depends_on` moves from `kratos-db: service_healthy` to
 `kratos-db-import: service_completed_successfully`. Ordering is not cosmetic: Kratos must
@@ -405,7 +418,8 @@ On a fresh stack only steps 2 and 7 happen, and `postgres:17-alpine` is never pu
 |---|---|
 | Legacy data present, no export | `kratos-db-import` exits 1 with the procedure; `depends_on` stops Kratos from writing to the empty cluster. Nothing is lost, nothing is touched. |
 | Legacy volume still mounted at `/var/lib/postgresql/data` (hand-edited compose, or the dev stack's old volume) | Upstream's `docker_error_old_databases()` exits 1 with its own explanation (fact 2). Verified. |
-| Export run while another container holds the legacy volume | `postmaster.pid` guard refuses; `VIBEWARDEN_PG_FORCE_EXPORT=1` is the documented escape for a crashed old stack. Two postmasters on one data directory is the one way this design could corrupt the source. |
+| Export run while another container holds the legacy volume | `postmaster.pid` guard refuses; `run --rm -e VIBEWARDEN_PG_FORCE_EXPORT=1` is the documented escape for a crashed old stack (the export service interpolates nothing, so the override has to be passed into the container). Two postmasters on one data directory is the one way this design could corrupt the source. |
+| New server not accepting connections when the restore is due | `wait_for_server` polls with `pg_isready -t 1` against a wall-clock `VIBEWARDEN_PG_WAIT_SECONDS` deadline (default 120) and then exits 1 having written nothing, rather than failing part-way through. Both volumes are named in the message, and the next `docker compose up` retries. |
 | Legacy data on a major other than 17 (user skipped a release) | Export refuses with the actual major and points at the skipping-a-major section of `docs/upgrading.md`. The legacy volume stays bootable by its own major, so the user can step through releases. |
 | `standard_conforming_strings = off` on the source | Export refuses rather than produce a dump PG19 will not load. |
 | Databases beyond `kratos` on the legacy cluster | Export refuses and names them. |
@@ -433,8 +447,13 @@ On a fresh stack only steps 2 and 7 happen, and `postgres:17-alpine` is never pu
   `EXPECTED_MAJOR=17`; `import.sh` restores with `--single-transaction` and
   `ON_ERROR_STOP=1` and prints the `--profile pg-upgrade` command
 - `kratos-db`'s healthcheck probes TCP (`-h 127.0.0.1 -p 5432`), and `import.sh` calls
-  `wait_for_server` *before* its first query. Both are artifact assertions on purpose:
-  the end-to-end test can only lose the init-phase race by chance, these cannot.
+  `wait_for_server` *before* its first query. Both are artifact assertions on purpose: the
+  end-to-end test only hits the init-phase race by chance, while these hold on every run.
+  Each one matches the *code* and not the comment that explains it — the healthcheck
+  assertion is anchored on the `test:` directive and the script assertions strip whole-line
+  `#` comments first, because both the template comment and the script prose quote
+  `pg_isready` and `-h 127.0.0.1` verbatim, which would otherwise satisfy a plain substring
+  match after the flag was removed.
 
 **Pin-drift guard**, `internal/config/templates/image_pins_test.go`: two tags for one image
 name in one source currently makes `parseImagePins` and `templatePins` fail with *"all

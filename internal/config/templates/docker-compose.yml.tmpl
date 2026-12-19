@@ -258,6 +258,11 @@ services:
       POSTGRES_USER: kratos
       PGPASSWORD: ${POSTGRES_PASSWORD}
       PGHOST: kratos-db
+      # How long import.sh waits for the new server to accept connections,
+      # in seconds (default 120 when unset or empty). Passed through so a slow
+      # host can raise it on the same `docker compose up` that runs the import;
+      # a bare shell variable would otherwise never reach the container.
+      VIBEWARDEN_PG_WAIT_SECONDS: ${VIBEWARDEN_PG_WAIT_SECONDS:-}
     volumes:
       # Pre-upgrade data, read-only: this service only reads PG_VERSION from it.
       - kratos-db-data:/legacy:ro
