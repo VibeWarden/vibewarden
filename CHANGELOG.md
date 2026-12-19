@@ -12,6 +12,10 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+### Changed
+
+- **chore(deps): drop two stale `.trivyignore` entries, `quic-go` 0.63.0 -> 0.64.0 and `golang.org/x/crypto` 0.61.0 -> 0.62.0 (#1643).** Both suppressions were for vulnerabilities no longer in the scanned graph. `CVE-2026-116587` (`go-jose/v3` 3.0.5) went away with the `smallstep/certificates` 0.31.0 bump in #1637: `go mod why -m github.com/go-jose/go-jose/v3` reports the main module does not need it and it is gone from `go.sum` (closes #1612). `CVE-2025-41249` (spring-core) only ever applied to `examples/spring-boot`, which is on Spring Boot 4.2.0; its `spring-boot-dependencies` POM pins Spring Framework 7.1.0, well past the 6.2.11 fix, and a Trivy scan of `examples/spring-boot/pom.xml` is clean. The three `docker/docker` entries stay (still v28.5.2, no v29 Go module). Also verified for #1429: `github.com/google/cel-go` is out of the graph entirely and `cel.dev/cel-go` is at v0.32.0, past the v0.29.0 fix for GHSA-gcjh-h69q-9w9g, so no change was needed. `quic-go` stops at v0.64.0, not the v0.66.0 the audit proposed: v0.65.0 removed `http3/qlog.DefaultConnectionTracer`, which Caddy v2.11.9 calls in `listeners.go`, so both v0.65.0 and v0.66.0 fail to compile. v0.64.0 is the ceiling for this Caddy and is worth taking on its own: it makes HTTP/3 header, trailer and response-header buffers grow as data arrives instead of allocating on the peer's advertised HEADERS frame length (quic-go#5886), plus congestion-control and path-MTU fixes. `x/crypto` 0.62.0 is dependency-only for us (no direct import). Neither bump pulled coupled modules, no new module paths, licenses unchanged (BSD-3-Clause). Trivy and `govulncheck ./...` are clean with the entries removed.
+
 ## [v0.24.5] - 2026-12-19
 
 ### Changed
