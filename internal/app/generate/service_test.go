@@ -2194,8 +2194,12 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 			if err != nil {
 				t.Fatalf("expected postgres/%s to exist: %v", tc.name, err)
 			}
-			if perm := info.Mode().Perm(); perm != 0o750 {
-				t.Errorf("postgres/%s mode = %o, want 750", tc.name, perm)
+			// 0o755: the scripts re-exec themselves as uid 70 via gosu, which
+			// on a Linux bind mount is "other" against the host owner/group.
+			// 0o750 made `docker compose --profile pg-upgrade run --rm
+			// kratos-db-export` exit 2 with no dump at all.
+			if perm := info.Mode().Perm(); perm != 0o755 {
+				t.Errorf("postgres/%s mode = %o, want 755 — uid 70 must be able to read it after gosu drops privileges", tc.name, perm)
 			}
 			data, err := os.ReadFile(path) // #nosec G304 -- path is built from t.TempDir()
 			if err != nil {

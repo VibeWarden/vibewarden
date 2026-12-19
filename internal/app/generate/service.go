@@ -339,7 +339,13 @@ func (s *Service) Generate(ctx context.Context, input ports.GeneratorInput, outp
 			if err := s.renderer.RenderToFile(script.tmpl, cfg, path, true); err != nil {
 				return fmt.Errorf("rendering postgres/%s: %w", script.name, err)
 			}
-			if err := os.Chmod(path, 0o750); err != nil { //nolint:gosec // the upgrade scripts must be executable; 0o750 matches openbao/init.sh
+			// 0o755, not 0o750: both scripts are bind-mounted into a container
+			// that starts as root and immediately re-execs itself as uid 70
+			// (`gosu postgres`). On a Linux bind mount the file keeps the host
+			// owner/group, so uid 70 is "other" and a group-only mode makes the
+			// re-exec fail with "Permission denied" — the same class of bug as
+			// scripts/seed-users.sh in #1346.
+			if err := os.Chmod(path, 0o755); err != nil { //nolint:gosec // the upgrade scripts must be executable by uid 70 after gosu drops privileges
 				return fmt.Errorf("setting postgres/%s permissions: %w", script.name, err)
 			}
 		}

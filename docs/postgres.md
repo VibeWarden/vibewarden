@@ -497,7 +497,7 @@ all: the entrypoint flags it as an unused mount and refuses to start. Mounting o
 level up also means the next major lands in the *same* volume, beside the current one.
 
 If you are upgrading an existing stack from Postgres 17, follow
-[Upgrading — PostgreSQL major upgrade](upgrading.md#postgresql-17--19-v0260). The
+[Upgrading — PostgreSQL major upgrade](upgrading.md#postgresql-17-19-v0260). The
 generated stack dumps your old volume and restores it into the new cluster for you;
 the old volume is kept untouched as the rollback path.
 

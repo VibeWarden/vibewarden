@@ -204,9 +204,15 @@ const pgUpgradePassword = "upgrade-test-password"
 // PostgreSQL container, using the real generate service, and returns its
 // directory.
 //
-// The directory and files are widened to 0755/0644: t.TempDir() is 0700 and
-// owned by the test user, which the uid-70 server in the container cannot even
-// traverse when the bundle is bind-mounted.
+// The directories are widened to 0755 and the kratos/ config files to 0644:
+// t.TempDir() is 0700 and owned by the test user, which the uid-70 server in the
+// container cannot even traverse when the bundle is bind-mounted.
+//
+// postgres/export.sh and postgres/import.sh are deliberately left at whatever
+// mode the generator wrote. Widening them here is what let a 0750 generator mode
+// ship: the test passed while the real bundle made `docker compose --profile
+// pg-upgrade run --rm kratos-db-export` exit before producing a dump, because
+// the script re-execs itself as uid 70 and could not read itself.
 func generateKratosBundle(t *testing.T) string {
 	t.Helper()
 
@@ -235,9 +241,9 @@ func generateKratosBundle(t *testing.T) string {
 			t.Fatalf("chmod %s: %v", p, err)
 		}
 	}
+	// The generator does not chmod the kratos/ files, so they inherit 0600 from
+	// the umask and need widening for the uid-70 container user.
 	for _, rel := range []string{
-		filepath.Join("postgres", "export.sh"),
-		filepath.Join("postgres", "import.sh"),
 		filepath.Join("kratos", "kratos.yml"),
 		filepath.Join("kratos", "identity.schema.json"),
 	} {
@@ -247,6 +253,17 @@ func generateKratosBundle(t *testing.T) string {
 		}
 		if err := os.Chmod(path, 0o644); err != nil { // #nosec G302 -- must be readable by the unprivileged container user
 			t.Fatalf("chmod %s: %v", path, err)
+		}
+	}
+	// The upgrade scripts keep the generator's mode: this test is the only
+	// place that proves the shipped mode is one uid 70 can actually execute.
+	for _, rel := range []string{
+		filepath.Join("postgres", "export.sh"),
+		filepath.Join("postgres", "import.sh"),
+	} {
+		path := filepath.Join(dir, rel)
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("generated bundle is missing %s: %v", rel, err)
 		}
 	}
 	return dir

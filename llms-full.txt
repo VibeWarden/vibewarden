@@ -208,6 +208,11 @@ Containers started by vibew dev:
   vibewarden        The security sidecar (Caddy embedding all middleware)
   kratos            Identity server (only when auth.mode: kratos)
   kratos-db         Postgres for Kratos (only when auth.mode: kratos and no external DB)
+  kratos-db-import  One-shot guard that runs before kratos-migrate (same condition as
+                    kratos-db). Exits 0 on a fresh stack. If it finds a pre-upgrade
+                    PostgreSQL volume and no export, it exits 1 and holds the rest of
+                    the stack off the empty cluster until you run the documented
+                    export command (see "Kratos unreachable" below).
   openbao           Secrets manager (only when secrets.enabled: true and secrets.store: openbao)
 
 Your app runs outside Docker and is reached via host.docker.internal.
@@ -2149,6 +2154,16 @@ in the current project to stamp fresh labels.
       kratos-migrate). "password authentication failed" means a stale kratos-db
       volume; see doctor check 10 above. vibew generate does NOT fix this case.
     - Schema migration failed for any other reason (check: vibew logs kratos-migrate)
+    - kratos-migrate never ran because kratos-db-import exited 1 (check:
+      vibew logs kratos-db-import). After the PostgreSQL 17 → 19 bump in v0.26.0
+      this means the volume still holds major-17 data and no export exists yet.
+      Nothing is lost and nothing has been touched: stop the stack and run the
+      one-shot export, then bring it back up.
+        docker compose -f .vibewarden/generated/docker-compose.yml down
+        docker compose -f .vibewarden/generated/docker-compose.yml \
+          --profile pg-upgrade run --rm kratos-db-export
+        vibew dev
+      Do NOT pass -v to down: kratos-db-data is the only pre-upgrade copy.
     - Insufficient memory (Docker Desktop needs at least 4 GB)
 
 ### Containers stuck in restart loop
