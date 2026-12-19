@@ -120,7 +120,7 @@ func TestGenerate_Integration_ExternalRedis(t *testing.T) {
 			redisURL: "",
 			wantSubstrings: []string{
 				"redis:",
-				"image: redis:7-alpine",
+				"image: valkey/valkey:9-alpine",
 				"redis-data:",
 				"VIBEWARDEN_RATE_LIMIT_REDIS_ADDRESS=redis:6379",
 				"condition: service_healthy",
@@ -136,7 +136,7 @@ func TestGenerate_Integration_ExternalRedis(t *testing.T) {
 				"VIBEWARDEN_RATE_LIMIT_REDIS_URL=" + externalRedisURL,
 			},
 			wantAbsent: []string{
-				"image: redis:7-alpine",
+				"image: valkey/valkey:9-alpine",
 				"redis-data:",
 				"VIBEWARDEN_RATE_LIMIT_REDIS_ADDRESS=redis:6379",
 			},

@@ -315,23 +315,29 @@ services:
 {{- end }}
 {{- if and (eq .RateLimit.Store "redis") (not (.RateLimit.Redis.HasExternalURL)) }}
 
+  # Valkey, not Redis — see VibeWarden ADR-113 §3 (issue #1497). Valkey is the
+  # Linux Foundation fork of Redis 7.2.4, BSD-3-Clause, and RESP-compatible, so
+  # the rate limiter's four commands (HMGET/HMSET/EXPIRE in one EVAL'd script,
+  # plus PING) carry over unchanged. Redis 7.4+ is RSALv2/SSPLv1 and Redis 8
+  # adds AGPLv3; neither is on VibeWarden's approved list, and redis:8-alpine
+  # is 39.0 MB against Valkey's 21.2 MB because it bundles the query, JSON,
+  # TimeSeries and Bloom modules.
+  #
+  # The service name, the volume name and the rate_limit.redis.* config keys
+  # stay "redis": they name a RESP endpoint, not a vendor, and renaming any of
+  # them would break existing stacks and orphan the existing volume.
   redis:
-    # Pinned to 7 deliberately, not bumped to 8 — see VibeWarden ADR-113:
-    # https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-113-deliberate-major-version-pins-postgres-17-redis-7.md
-    # redis:8-alpine bundles the query engine, JSON, TimeSeries and Bloom
-    # modules (39.0 MB vs 16.3 MB compressed) and changes nothing in the four
-    # commands the rate limiter issues (HMGET/HMSET/EXPIRE in one EVAL'd
-    # script, plus PING). The destination is Valkey (BSD-3), tracked by
-    # #1497; this pin and the dependabot ignore rule go away with it.
-    image: redis:7-alpine
+    image: valkey/valkey:9-alpine
     restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
+    command: ["valkey-server", "--appendonly", "yes"]
     volumes:
       - redis-data:/data
     networks:
       - {{ .InternalNetworkName }}
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # The image also symlinks redis-cli -> valkey-cli, but the native name is
+      # what upstream supports.
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 10s
       timeout: 5s
       retries: 5

@@ -616,7 +616,9 @@ When neither build nor image is set, VibeWarden falls back to host.docker.intern
   health_check_interval  duration  30s             Recovery probe interval
 
   When store is redis and no url is set, vibew init adds a redis service to the
-  generated docker-compose.yml automatically.
+  generated docker-compose.yml automatically. That service runs
+  valkey/valkey:9-alpine (BSD-3, RESP-compatible), not Redis; the service name
+  and the rate_limit.redis.* keys name the protocol, not the vendor.
 
   Token bucket logic runs as an atomic Lua script in Redis, so no two instances
   can race on the same key.

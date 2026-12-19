@@ -876,8 +876,14 @@ func TestGenerate_RedisService_StoreRedis(t *testing.T) {
 	if !bytes.Contains(compose, []byte("redis:")) {
 		t.Error("expected 'redis:' service when rate_limit.store is redis")
 	}
-	if !bytes.Contains(compose, []byte("redis:7-alpine")) {
-		t.Error("expected redis:7-alpine image")
+	if !bytes.Contains(compose, []byte("image: valkey/valkey:9-alpine")) {
+		t.Error("expected valkey/valkey:9-alpine image")
+	}
+	if !bytes.Contains(compose, []byte(`command: ["valkey-server", "--appendonly", "yes"]`)) {
+		t.Error("expected valkey-server command")
+	}
+	if !bytes.Contains(compose, []byte(`test: ["CMD", "valkey-cli", "ping"]`)) {
+		t.Error("expected valkey-cli healthcheck")
 	}
 	if !bytes.Contains(compose, []byte("redis-data:")) {
 		t.Error("expected redis-data volume")

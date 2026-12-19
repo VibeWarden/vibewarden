@@ -242,26 +242,30 @@ services:
     restart: "no"
 
   # --------------------------------------------------------------------------
-  # Redis — optional distributed rate limiting store
+  # Valkey — optional distributed rate limiting store
   #
   # Only starts when the "redis" profile is active:
   #   docker compose --profile redis up -d
   #
-  # To use Redis for rate limiting, set in vibewarden.yaml:
+  # To use it for rate limiting, set in vibewarden.yaml:
   #   rate_limit:
   #     store: redis
   #     redis:
   #       address: redis:6379
+  #
+  # The service, profile and config keys keep the "redis" name on purpose:
+  # they name a RESP endpoint, not a vendor, and renaming them would break
+  # every stack pointing rate_limit.redis.address at this host.
   # --------------------------------------------------------------------------
   redis:
-    # Pinned to 7 deliberately, not bumped to 8 — see VibeWarden ADR-113:
-    # https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-113-deliberate-major-version-pins-postgres-17-redis-7.md
-    # redis:8-alpine bundles the query engine, JSON, TimeSeries and Bloom
-    # modules (39.0 MB vs 16.3 MB compressed) and changes nothing in the four
-    # commands the rate limiter issues (HMGET/HMSET/EXPIRE in one EVAL'd
-    # script, plus PING). The destination is Valkey (BSD-3), tracked by
-    # #1497; this pin and the dependabot ignore rule go away with it.
-    image: redis:7-alpine
+    # Valkey, not Redis — see VibeWarden ADR-113 §3 (issue #1497). Valkey is
+    # the Linux Foundation fork of Redis 7.2.4, BSD-3-Clause, and RESP-
+    # compatible, so the four commands the rate limiter issues
+    # (HMGET/HMSET/EXPIRE in one EVAL'd script, plus PING) carry over
+    # unchanged. Redis 7.4+ is RSALv2/SSPLv1 and Redis 8 adds AGPLv3; neither
+    # is on the approved list, and redis:8-alpine is 39.0 MB against Valkey's
+    # 21.2 MB because it bundles the query/JSON/TimeSeries/Bloom modules.
+    image: valkey/valkey:9-alpine
     container_name: vibewarden-redis
     profiles:
       - redis
@@ -270,7 +274,9 @@ services:
     networks:
       - vibewarden
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # The image also symlinks redis-cli -> valkey-cli, but the native name
+      # is what upstream supports.
+      test: ["CMD", "valkey-cli", "ping"]
       interval: 5s
       timeout: 5s
       retries: 5
