@@ -129,6 +129,16 @@ func (h *RetryHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next ca
 		return next.ServeHTTP(w, r)
 	}
 
+	// A protocol-upgrade handshake is a GET, so it would otherwise be buffered
+	// here. It must not be: retryResponseWriter is deliberately opaque (no
+	// Unwrap, no Hijack), so Caddy's hijack fails with http.ErrNotSupported and
+	// the buffered 101 is still flushed, leaving the client holding a completed
+	// handshake with no tunnel behind it. A handshake also cannot be replayed.
+	// Delegate with the unwrapped writer instead. See ADR-118.
+	if middleware.IsUpgradeRequest(r) {
+		return next.ServeHTTP(w, r)
+	}
+
 	initialBackoff := time.Duration(h.Config.InitialBackoffMs * float64(time.Millisecond))
 	maxBackoff := time.Duration(h.Config.MaxBackoffMs * float64(time.Millisecond))
 	if maxBackoff <= 0 {
@@ -242,6 +252,14 @@ func (h *RetryHandler) emitRetryEvent(r *http.Request, attempt, statusCode int, 
 // attempt can be discarded before committing to the real ResponseWriter.
 // Headers and body bytes are held in memory; flush() copies them to the
 // underlying writer exactly once.
+//
+// It deliberately declares neither Unwrap() nor Hijack(). Adding either would
+// let http.ResponseController reach the real connection while the buffered
+// status line is still sitting in body, so bytes would be written to a
+// connection on which no response was ever committed. A writer that buffers by
+// design must stay opaque; ServeHTTP declines the request classes it cannot
+// buffer. See ADR-118 — test/architecture/response_writer_flush_test.go
+// enforces the absence of those methods.
 type retryResponseWriter struct {
 	underlying http.ResponseWriter
 	header     http.Header
@@ -287,7 +305,12 @@ func (rw *retryResponseWriter) flush() {
 	}
 	rw.underlying.WriteHeader(rw.status)
 	if len(rw.body) > 0 {
-		_, _ = rw.underlying.Write(rw.body)
+		// Replays the response the handler below already produced, byte for
+		// byte. A reverse proxy must not alter the body it forwards, and the
+		// Content-Type travels with it in rw.header, so there is nothing to
+		// escape here; escaping, if any is needed, belongs where the body is
+		// generated.
+		_, _ = rw.underlying.Write(rw.body) //nolint:gosec // G705: verbatim replay of an already-generated response, not a new sink
 	}
 }
 

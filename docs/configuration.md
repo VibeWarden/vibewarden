@@ -592,7 +592,7 @@ ip_filter:
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
-| `resilience.timeout` | duration | `30s` | Upstream response timeout. `0` disables the timeout |
+| `resilience.timeout` | duration | `30s` | Upstream response timeout. `0` disables the timeout. Not applied to WebSocket upgrade requests — see [WebSockets](websockets.md#timeouts) |
 
 ### `resilience.circuit_breaker`
 

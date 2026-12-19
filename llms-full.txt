@@ -806,7 +806,9 @@ body_size, which covers the request body. Violations return 400 Bad Request.
 
 ### resilience
 
-  resilience.timeout  duration  30s    Upstream response timeout (0 = disabled)
+  resilience.timeout  duration  30s    Upstream response timeout (0 = disabled).
+                                       Not applied to WebSocket upgrade requests;
+                                       resilience.retry is not either.
 
   resilience.circuit_breaker.enabled    bool      false
   resilience.circuit_breaker.threshold  int       5       Consecutive failures to trip

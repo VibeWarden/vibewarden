@@ -275,8 +275,11 @@ func TestAdapter_Integration_HealthCheckNotProxiedToKratosOrUpstream(t *testing.
 
 	go func() { adapter.Start(ctx) }() //nolint:errcheck
 
+	// Poll the health route itself for readiness. Polling "/" would be served
+	// by the catch-all and would register an upstream hit of its own, which is
+	// what this test asserts never happens.
 	proxyURL := fmt.Sprintf("http://%s", listenAddr)
-	if err := waitForServer(proxyURL, 10*time.Second); err != nil {
+	if err := waitForServer(proxyURL+"/_vibewarden/health", 10*time.Second); err != nil {
 		cancel()
 		t.Fatalf("proxy server did not start: %v", err)
 	}

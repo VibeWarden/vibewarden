@@ -409,6 +409,30 @@ behaviours. No config change is required for either.
 
 ---
 
+### WebSocket upgrades: no 30-second cut-off, `401` instead of `302` (unreleased)
+
+Three behaviour changes on the WebSocket upgrade path. No config change is
+required; one of them may let you remove a workaround.
+
+- **`resilience.timeout` (default `30s`) is no longer applied to an upgrade
+  request.** Until now it was, so on a default install every WebSocket
+  connection was closed after 30 seconds. If you worked around that with
+  `resilience.timeout: "0"`, put the default back — leaving it off also removes
+  the `504` on a genuinely hung upstream for ordinary requests.
+- **`resilience.retry` is no longer applied to an upgrade request.** With retry
+  enabled an upgrade used to receive a `101` with no tunnel behind it and the
+  client hung forever. Retry still never applies to a handshake (it cannot be
+  replayed), but the connection now works instead of hanging.
+- **In Kratos mode an unauthenticated upgrade gets a plain `401`, not a `302` to
+  `auth.login_url`.** Ordinary requests still redirect. If any client read the
+  `Location` header of that redirect it will no longer find one; a browser
+  `WebSocket` never exposed it in the first place. Handle `401` on the
+  connection-failure path and send the user to the login page yourself.
+
+See [WebSockets and streaming](websockets.md) and ADR-118.
+
+---
+
 ### The sidecar image runs as uid 10001, not root (unreleased)
 
 `ghcr.io/vibewarden/vibewarden` used to run its entrypoint as root. It now runs

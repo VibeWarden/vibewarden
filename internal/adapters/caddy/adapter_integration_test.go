@@ -248,6 +248,7 @@ func TestAdapter_Integration_SelfSignedTLS(t *testing.T) {
 		TLS: ports.TLSConfig{
 			Enabled:  true,
 			Provider: ports.TLSProviderSelfSigned,
+			Domain:   "localhost",
 		},
 	}
 
@@ -269,7 +270,10 @@ func TestAdapter_Integration_SelfSignedTLS(t *testing.T) {
 		},
 	}
 
-	proxyURL := fmt.Sprintf("https://%s", listenAddr)
+	// A self-signed site carries a host matcher for its domain (see
+	// buildCatchAllRoute), so the request must be addressed to that domain —
+	// dialling 127.0.0.1 matches no route and Caddy answers an empty 200.
+	proxyURL := fmt.Sprintf("https://localhost:%d", httpsPort)
 	if err := waitForServerWithClient(insecureClient, proxyURL, 10*time.Second); err != nil {
 		cancel()
 		t.Fatalf("HTTPS proxy server did not start: %v", err)

@@ -87,9 +87,21 @@ func (h *TimeoutHandler) ProvisionWith(services RuntimeServices) error {
 // ServeHTTP implements caddyhttp.MiddlewareHandler. It cancels the request
 // context after the configured timeout and, if the deadline is exceeded,
 // responds with 504 Gateway Timeout together with a structured event.
+//
+// Protocol-upgrade handshakes are delegated untouched: the timeout bounds how
+// long the upstream may take to respond, but Caddy's upgrade path keeps the
+// handler blocked in the tunnel for the whole life of the connection and closes
+// the upstream connection as soon as the request context is done. Deriving a
+// deadline here therefore tore down every WebSocket after the configured
+// timeout (30s by default). See ADR-118.
 func (h *TimeoutHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	timeout := time.Duration(h.Config.TimeoutSeconds * float64(time.Second))
 	if timeout <= 0 {
+		return next.ServeHTTP(w, r)
+	}
+
+	// Upgrade requests get the unmodified context and the unwrapped writer.
+	if middleware.IsUpgradeRequest(r) {
 		return next.ServeHTTP(w, r)
 	}
 

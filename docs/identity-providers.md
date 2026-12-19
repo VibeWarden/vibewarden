@@ -374,6 +374,9 @@ Two behaviours to design your app around:
 
 On protected paths, a request that reaches your app has always been validated:
 an unauthenticated request is redirected to the login URL and never forwarded.
+The one exception is a protocol-upgrade request (a WebSocket handshake), which
+gets a plain `401` instead, because a `WebSocket` constructor cannot follow a
+redirect. See [WebSockets](websockets.md#authentication).
 
 `auth.role_paths` enforcement happens in the sidecar — a role mismatch returns
 403 before the request reaches your app. `X-User-Role` is set regardless of

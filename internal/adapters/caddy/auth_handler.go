@@ -15,6 +15,7 @@ import (
 	"github.com/caddyserver/caddy/v2/modules/caddyhttp"
 
 	"github.com/vibewarden/vibewarden/internal/domain/identity"
+	"github.com/vibewarden/vibewarden/internal/middleware"
 )
 
 func init() {
@@ -44,7 +45,9 @@ type AuthHandlerConfig struct {
 
 // AuthHandler is a Caddy HTTP handler module that validates Kratos session
 // cookies and enforces authentication. Unauthenticated requests are redirected
-// to the configured login URL. Authenticated requests have identity headers
+// to the configured login URL, except protocol-upgrade handshakes, which get a
+// plain 401 because a WebSocket client cannot follow a redirect (ADR-118).
+// Authenticated requests have identity headers
 // (X-User-Id, X-User-Email, X-User-Verified, X-User-Role) injected for the upstream app.
 //
 // The module is registered under the name "vibewarden_authentication" and referenced from
@@ -319,6 +322,23 @@ func (h *AuthHandler) matchRequiredRole(reqPath string) (string, bool) {
 	return "", false
 }
 
+// denyUnauthenticated answers a request that carries no valid Kratos session.
+//
+// A protocol-upgrade handshake gets a plain 401 with no Location header: the
+// browser WebSocket API never follows a redirect, so a 302 reaches the app as
+// an opaque connection failure that cannot be told apart from the server being
+// down. docs/websockets.md has always documented 401 for this case. Normal
+// requests keep redirecting to the login UI, which is what a browser
+// navigation needs. See ADR-118.
+func (h *AuthHandler) denyUnauthenticated(w http.ResponseWriter, r *http.Request) {
+	if middleware.IsUpgradeRequest(r) {
+		middleware.WriteErrorResponse(w, r, http.StatusUnauthorized, "unauthorized",
+			"a valid session is required to open a WebSocket connection")
+		return
+	}
+	http.Redirect(w, r, h.Config.LoginURL, http.StatusFound)
+}
+
 // ServeHTTP implements caddyhttp.MiddlewareHandler.
 func (h *AuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next caddyhttp.Handler) error {
 	// Strip all X-User-* headers from the incoming request before any session
@@ -343,8 +363,8 @@ func (h *AuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next cad
 	// Check for session cookie.
 	cookie, err := r.Cookie(h.Config.CookieName)
 	if err != nil {
-		// No cookie — redirect to login.
-		http.Redirect(w, r, h.Config.LoginURL, http.StatusFound)
+		// No cookie — deny.
+		h.denyUnauthenticated(w, r)
 		return nil
 	}
 
@@ -355,7 +375,7 @@ func (h *AuthHandler) ServeHTTP(w http.ResponseWriter, r *http.Request, next cad
 			slog.String("error", err.Error()),
 			slog.String("path", r.URL.Path),
 		)
-		http.Redirect(w, r, h.Config.LoginURL, http.StatusFound)
+		h.denyUnauthenticated(w, r)
 		return nil
 	}
 
