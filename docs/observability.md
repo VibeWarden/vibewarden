@@ -237,7 +237,10 @@ The collector:
 
 - Receives OTLP on port 4318 (HTTP)
 - Exports metrics via Prometheus exporter on port 8889 (Prometheus scrapes this)
-- Exports logs to Loki via the Loki exporter
+- Exports logs to Loki's native OTLP endpoint (`http://loki:3100/otlp`) via the
+  `otlp_http` exporter. These log streams carry Loki's OTLP resource labels
+  (`service_name`), not the `service` label Promtail attaches to container
+  stdout, so the dashboard log panels read the Promtail streams.
 
 **Collector config location:** `.vibewarden/generated/observability/otel-collector/config.yaml`
 
@@ -688,7 +691,10 @@ Docker containers (app, kratos, etc.)
 
 **Key decisions from ADR-016:**
 
-- Use `otel/opentelemetry-collector-contrib` image (Apache 2.0; needed for `lokiexporter`).
+- Use `otel/opentelemetry-collector-contrib` image (Apache 2.0). ADR-016 chose contrib
+  for its `lokiexporter`; that exporter was removed upstream in v0.131.0 and the logs
+  pipeline now uses the core `otlp_http` exporter against Loki's OTLP endpoint. The
+  contrib image stays because the stack also uses the contrib `health_check` extension.
 - Collector exposes a `/metrics` endpoint that Prometheus scrapes (not remote write).
   This keeps Prometheus in its natural pull mode.
 - Promtail continues collecting logs for non-VibeWarden containers (app, kratos, etc.).

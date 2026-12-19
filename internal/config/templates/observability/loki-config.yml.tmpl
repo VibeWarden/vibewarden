@@ -35,6 +35,12 @@ schema_config:
 
 limits_config:
   retention_period: {{ mul .Observability.RetentionDays 24 }}h
+  # Required by Loki's native OTLP endpoint, which the OTel Collector now pushes
+  # logs to (the contrib `loki` exporter was removed in v0.131.0). OTLP
+  # attributes land as structured metadata, and Loki rejects the push outright
+  # when this is off. Default is already true; pinned so a default flip does not
+  # silently break the logs pipeline.
+  allow_structured_metadata: true
 
 compactor:
   working_directory: /loki/compactor

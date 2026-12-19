@@ -409,6 +409,37 @@ behaviours. No config change is required for either.
 
 ---
 
+### Observability stack: OTel Collector 0.167 (unreleased)
+
+The generated compose file now pins
+`otel/opentelemetry-collector-contrib:0.167.0` (was 0.123.0). This only affects
+projects running the `observability` profile. Regenerate to pick it up — the
+generated collector config changes with the image and the two must move
+together.
+
+Two components the old config used are gone or going upstream, so the generated
+`observability/otel-collector/config.yaml` changes:
+
+- The contrib `loki` exporter was removed in 0.131.0. Logs now go to Loki's own
+  OTLP endpoint (`http://loki:3100/otlp`) through the core `otlp_http` exporter.
+- The `batch` processor was deprecated in 0.167.0 and is replaced by
+  `queue_batch`, with the same 10s flush and 1024-item batch size.
+
+The generated `observability/loki/loki-config.yml` gains an explicit
+`allow_structured_metadata: true`; Loki rejects OTLP log pushes without it.
+
+Loki labels the collector's log streams from OTLP resource attributes, so they
+now carry `service_name="vibewarden"` where the old exporter wrote
+`job="vibewarden"`. The dashboard's log panels read the Promtail streams
+(`{service="vibewarden"}`) and are unaffected. If you wrote your own LogQL
+against `job="vibewarden"`, switch it to `service_name="vibewarden"`.
+
+If you edited the generated collector config by hand, re-apply your changes on
+top of the regenerated file rather than keeping the old one: 0.167.0 exits on
+the unknown `loki` exporter type.
+
+---
+
 ### Observability stack: Jaeger 2.20 (v0.24.5)
 
 The generated compose file now pins `jaegertracing/jaeger:2.20.0` (was 2.6.0,
