@@ -384,7 +384,10 @@ func (s *Service) bundleSingleSite(ctx context.Context, cfg *config.Config, conf
 	if err != nil {
 		return fmt.Errorf("building merged config YAML: %w", err)
 	}
-	if err := writeFile(filepath.Join(outputDir, "vibewarden.yaml"), configData); err != nil {
+	// Mounted read-only into the sidecar as /etc/vibewarden/vibewarden.yaml, so
+	// it must stay readable by uid 10001 — the generator wrote it 0644 and this
+	// overwrite must not narrow that (ADR-117 §7).
+	if err := writeMountedFile(filepath.Join(outputDir, "vibewarden.yaml"), configData); err != nil {
 		return fmt.Errorf("writing vibewarden.yaml to bundle: %w", err)
 	}
 
@@ -394,14 +397,19 @@ func (s *Service) bundleSingleSite(ctx context.Context, cfg *config.Config, conf
 // bundleMultiSiteSite generates the per-site deploy bundle files under
 // <outputDir>/sites/<project>/.
 func (s *Service) bundleMultiSiteSite(_ context.Context, cfg *config.Config, configPath, prodConfigPath, projectName string, outputDir string) error {
-	siteDir := filepath.Join(outputDir, "sites", projectName)
+	sitesDir := filepath.Join(outputDir, "sites")
+	siteDir := filepath.Join(sitesDir, projectName)
 
 	// Build the merged YAML map for writing vibewarden.yaml.
 	configData, err := buildMergedConfigYAML(configPath, prodConfigPath, projectName, true, cfg)
 	if err != nil {
 		return fmt.Errorf("building merged config YAML: %w", err)
 	}
-	if err := writeFile(filepath.Join(siteDir, "vibewarden.yaml"), configData); err != nil {
+	// The sidecar mounts the whole sites/ tree read-only and enumerates it
+	// (sites.LoadSites reads sites/, then sites/<project>/vibewarden.yaml), so
+	// both directories need the traverse bit for uid 10001 and the config
+	// itself needs to be readable (ADR-117 §7).
+	if err := writeMountedFile(filepath.Join(siteDir, "vibewarden.yaml"), configData, sitesDir, siteDir); err != nil {
 		return fmt.Errorf("writing vibewarden.yaml to bundle: %w", err)
 	}
 
@@ -438,9 +446,12 @@ func bundleMultiSiteSidecar(cfg *config.Config, outputDir, version string) error
 		listenPort = defaultHealthPort
 	}
 
-	// Write global.yaml.
+	// Write global.yaml. Mounted read-only as /etc/vibewarden/global.yaml and
+	// read by uid 10001 (ADR-117 §7); the .sidecar/ directory around it stays
+	// owner-only because a file bind mount is resolved by dockerd, not by the
+	// container process.
 	globalYAML := renderGlobalYAML(listenPort)
-	if err := writeFile(filepath.Join(sidecarBundleDir, "global.yaml"), []byte(globalYAML)); err != nil {
+	if err := writeMountedFile(filepath.Join(sidecarBundleDir, "global.yaml"), []byte(globalYAML)); err != nil {
 		return fmt.Errorf("writing global.yaml to bundle: %w", err)
 	}
 
@@ -586,6 +597,9 @@ func buildMergedConfigYAML(configPath, prodConfigPath, projectName string, multi
 
 // writeFile writes data to the named file, creating parent directories as
 // needed. It overwrites any existing file.
+//
+// The result is owner-only. Use writeMountedFile for anything the sidecar
+// container reads.
 func writeFile(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, DirPerm); err != nil {
@@ -593,6 +607,41 @@ func writeFile(path string, data []byte) error {
 	}
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	return nil
+}
+
+// writeMountedFile writes a bundle file that is bind-mounted into the sidecar
+// container, so it must be readable by uid 10001 (MountedFilePerm) and live
+// under directories uid 10001 can traverse (MountedDirPerm).
+//
+// mountedDirs lists the directories on path that are themselves mounted or
+// traversed inside the container; each is chmod'ed to MountedDirPerm. Only
+// those are widened — the enclosing bundle directory keeps DirPerm because it
+// holds .env and .credentials, and a file bind mount needs no traversal
+// permission from the container (dockerd resolves the host path as root).
+//
+// The chmod is explicit rather than a wider MkdirAll mode because MkdirAll is
+// a no-op on a directory an earlier vibew already created at 0700, which would
+// leave the old mode in place on every re-bundle.
+func writeMountedFile(path string, data []byte, mountedDirs ...string) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, DirPerm); err != nil {
+		return fmt.Errorf("creating directory %s: %w", dir, err)
+	}
+	for _, d := range mountedDirs {
+		if err := os.Chmod(d, MountedDirPerm); err != nil {
+			return fmt.Errorf("setting mode %o on %s: %w", MountedDirPerm, d, err)
+		}
+	}
+	if err := os.WriteFile(path, data, MountedFilePerm); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
+	}
+	// WriteFile applies the process umask and does not touch the mode of an
+	// existing file at all, so set it explicitly — a 0600 copy left by an
+	// earlier vibew is exactly the case this exists to repair.
+	if err := os.Chmod(path, MountedFilePerm); err != nil {
+		return fmt.Errorf("setting mode %o on %s: %w", MountedFilePerm, path, err)
 	}
 	return nil
 }

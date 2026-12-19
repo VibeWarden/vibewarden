@@ -458,7 +458,10 @@ Two more things must be readable by uid 10001:
   bind-mounted config unreadable to the container on a Linux host). If a
   pre-upgrade `vibew add` left your config at `0600`, run
   `chmod 644 vibewarden.yaml` — it holds `${ENV}` references, not plaintext
-  secrets.
+  secrets. The same applies inside a deploy bundle, where `vibew bundle` used to
+  write the mounted `vibewarden.yaml`, `.sidecar/global.yaml` and
+  `sites/<project>/` tree owner-only; re-running `vibew bundle` repairs the
+  modes in place, so no manual `chmod` is needed on the bundle.
 - **`tls.cert_path` / `tls.key_path`** under `tls.provider: external`. Run
   `chown 10001 <key>` on the host and recreate the container.
 

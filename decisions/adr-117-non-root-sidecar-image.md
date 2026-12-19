@@ -257,6 +257,42 @@ a file a user had deliberately locked down.
 `internal/app/scaffold/service.go`'s `permConfig = 0600` is **not** changed; it is only
 used for `.gitignore`, which is never mounted.
 
+#### 7b. Bundle paths the sidecar mounts
+
+`vibew bundle` has the same problem one layer out, on the artifact that actually reaches a
+server. Its `writeFile` helper wrote every bundle file `0600` under `DirPerm` (`0700`),
+which covers four mounted paths:
+
+| Bundle path | Mounted as | Needed by uid 10001 |
+|---|---|---|
+| `vibewarden.yaml` (single-app) | `/etc/vibewarden/vibewarden.yaml:ro` | read |
+| `.sidecar/global.yaml` | `/etc/vibewarden/global.yaml:ro` | read |
+| `sites/` | `/etc/vibewarden/sites:ro` | read + traverse (`sites.LoadSites` does a `ReadDir`) |
+| `sites/<project>/vibewarden.yaml` | inside that mount | read, plus traverse on `sites/<project>/` |
+
+The single-app case is also a *regression within the bundle itself*: the generator writes
+that file `0644` and the merged-config write overwrote it at `0600` immediately after.
+
+Two new constants in `internal/app/bundle/perms.go`, `MountedFilePerm` (`0644`) and
+`MountedDirPerm` (`0755`), with a `writeMountedFile` helper. Scope rules:
+
+- Only the four paths above are widened. `.env`, `.credentials`, both `docker-compose.yml`
+  files and the bundle root keep the owner-only defaults. The mounted configs hold
+  `${ENV}` references, not resolved secrets, so world-read discloses nothing.
+- `.sidecar/` itself stays `0700`: a *file* bind mount is resolved by dockerd as root, so
+  the container never traverses the host directory. Only a *directory* mount
+  (`../sites`) exposes its own mode to the container.
+- The mode is applied with an explicit `os.Chmod`, not by passing a wider mode to
+  `os.WriteFile`/`os.MkdirAll`. Neither changes an existing file or directory, and the
+  common case is re-bundling over a bundle an earlier vibew wrote `0600`/`0700` — the fix
+  has to repair, not just get fresh bundles right.
+
+`rsync -az` (`internal/adapters/ssh/executor.go`) implies `-p`, so the modes survive the
+transfer to the server.
+
+Rejected: chowning the bundle to 10001. The host user has to keep editing `.env` and
+re-running `vibew bundle`, and a non-root `vibew` cannot chown to another uid anyway.
+
 ### 8. `make demo` and the demo README run the image as the current host user
 
 `Makefile` (`demo`, `demo-tls`) and `examples/demo-app/README.md` (two blocks) add

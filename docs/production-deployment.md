@@ -469,9 +469,9 @@ curl -I https://myapp.example.com/_vibewarden/health
 
 ## Upgrading to the non-root sidecar image
 
-From v0.25.0 the VibeWarden image runs as uid/gid `10001:10001` instead of root.
-Fresh deployments need no action: a new named volume inherits the image
-directory's ownership.
+The VibeWarden image runs as uid/gid `10001:10001` instead of root. Fresh
+deployments need no action: a new named volume inherits the image directory's
+ownership.
 
 An **existing** deployment does need one step. Docker does not re-apply the
 image's ownership to a volume that already has content, so a `caddy_data` volume
