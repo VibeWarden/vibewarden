@@ -30,14 +30,14 @@ services:
   # Postgres — persistent storage for Ory Kratos
   # --------------------------------------------------------------------------
   postgres:
-    # Pinned to 17 deliberately, not bumped to 18 — see VibeWarden ADR-113:
-    # https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-113-deliberate-major-version-pins-postgres-17-redis-7.md
-    # Every Postgres major bumps the catalog version, so an existing data
-    # volume refuses to start under an 18 image, and PG18's initdb enables
-    # data checksums, so pg_upgrade also needs --no-data-checksums on the new
-    # cluster. No PG18 feature is reachable from VibeWarden. Minor and patch
-    # 17.x bumps still flow; .github/dependabot.yml ignores the major only.
-    image: postgres:17-alpine
+    # The 17 hold is over — see VibeWarden ADR-120:
+    # https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-120-postgres-19-upgrade-path.md
+    # This is the maintainers' dev stack and its data is disposable, so it
+    # carries none of the generated stack's migration services. A pre-existing
+    # postgres_data volume from a 17-era checkout makes the container exit with
+    # upstream's "database files are incompatible" explanation; clear it with
+    # `docker compose down -v`.
+    image: postgres:19-alpine
     container_name: vibewarden-postgres
     environment:
       POSTGRES_USER: vibewarden
@@ -46,7 +46,10 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # /var/lib/postgresql, not /var/lib/postgresql/data: the 18+ images moved
+      # PGDATA to /var/lib/postgresql/<major>/docker and the VOLUME one level up
+      # (docker-library/postgres#1259).
+      - postgres_data:/var/lib/postgresql
     networks:
       - vibewarden
     healthcheck:

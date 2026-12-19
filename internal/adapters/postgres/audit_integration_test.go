@@ -23,7 +23,7 @@ func startTestPostgres(ctx context.Context, t *testing.T) (*AuditAdapter, *sql.D
 	t.Helper()
 
 	pgContainer, err := tcpostgres.Run(ctx,
-		"postgres:17-alpine",
+		"postgres:19-alpine",
 		tcpostgres.WithDatabase("vibewarden"),
 		tcpostgres.WithUsername("vibewarden"),
 		tcpostgres.WithPassword("vibewarden"),

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -2029,6 +2030,244 @@ func TestGenerate_Compose_KratosServicesPresent(t *testing.T) {
 		if !bytes.Contains(compose, []byte(want)) {
 			t.Errorf("expected %q to appear in docker-compose.yml for kratos mode", want)
 		}
+	}
+}
+
+// pgDumpAllCallRe matches a pg_dumpall invocation (a command at the start of a
+// line), not a mention of it in a comment.
+var pgDumpAllCallRe = regexp.MustCompile(`(?m)^\s*pg_dumpall\b`)
+
+// localKratosConfig returns a Config whose generated stack owns its PostgreSQL
+// container: auth.mode kratos, Kratos managed locally, no external database URL.
+func localKratosConfig() *config.Config {
+	return &config.Config{
+		Server:   config.ServerConfig{Host: "127.0.0.1", Port: 8080},
+		Upstream: config.UpstreamConfig{Host: "127.0.0.1", Port: 3000},
+		Kratos: config.KratosConfig{
+			PublicURL: "http://localhost:4433",
+			AdminURL:  "http://localhost:4434",
+			DSN:       "postgres://kratos:secret@localhost:5432/kratos?sslmode=disable",
+			SMTP:      config.KratosSMTPConfig{Host: "localhost", Port: 1025, From: "no-reply@vibewarden.local"},
+		},
+		Auth: config.AuthConfig{
+			Mode:           config.AuthModeKratos,
+			IdentitySchema: "email_password",
+		},
+	}
+}
+
+// TestGenerate_Postgres_LiveServiceUsesUpstreamMountLayout asserts the shape of
+// the kratos-db service after the PostgreSQL 19 upgrade (ADR-120).
+//
+// The mount path is the load-bearing part. The 18+ official images moved PGDATA
+// to /var/lib/postgresql/<major>/docker and the VOLUME one level up
+// (docker-library/postgres#1259), so a volume mounted at the old
+// /var/lib/postgresql/data is no longer the data directory at all — the
+// entrypoint refuses to start and flags it as an unused mount. Mounting one
+// level up is also what lets the *next* major share this volume.
+func TestGenerate_Postgres_LiveServiceUsesUpstreamMountLayout(t *testing.T) {
+	compose := renderCompose(t, localKratosConfig())
+
+	for _, want := range []string{
+		"image: postgres:19-alpine",
+		"kratos-db-store:/var/lib/postgresql\n",
+		"kratos-db-store:\n",
+		"kratos-db-dump:\n",
+		"kratos-db-data:\n",
+	} {
+		if !bytes.Contains(compose, []byte(want)) {
+			t.Errorf("kratos mode compose must contain %q\ncompose:\n%s", want, compose)
+		}
+	}
+
+	if bytes.Contains(compose, []byte("kratos-db-data:/var/lib/postgresql/data")) {
+		t.Errorf("kratos-db must not mount the pre-upgrade volume as its data directory\ncompose:\n%s", compose)
+	}
+	if bytes.Contains(compose, []byte("kratos-db-store:/var/lib/postgresql/data")) {
+		t.Errorf("kratos-db must mount /var/lib/postgresql, not /var/lib/postgresql/data, on an 18+ image\ncompose:\n%s", compose)
+	}
+}
+
+// TestGenerate_Postgres_UpgradeServices asserts the shape of the two one-shot
+// upgrade services (ADR-120). Each assertion stands for a verified failure mode:
+// without `user: "0:0"` pg_dump cannot create its output file on a fresh
+// root-owned volume, without `command: []` the image's CMD is appended to the
+// script's argv, without the profile every fresh stack pulls ~291 MB of
+// PostgreSQL 17 for a container that exits immediately, and without the
+// read-write legacy mount pg_ctl cannot start the old cluster at all.
+func TestGenerate_Postgres_UpgradeServices(t *testing.T) {
+	compose := renderCompose(t, localKratosConfig())
+
+	mustContain := []string{
+		"kratos-db-import:",
+		`entrypoint: ["/bin/sh", "/postgres/import.sh"]`,
+		"kratos-db-data:/legacy:ro",
+		"./postgres/import.sh:/postgres/import.sh:ro",
+		"PGHOST: kratos-db",
+		"kratos-db:\n        condition: service_healthy",
+		"kratos-db-export:",
+		"image: postgres:17-alpine  # vibewarden-legacy-pin",
+		"- pg-upgrade",
+		`entrypoint: ["/bin/sh", "/postgres/export.sh"]`,
+		"./postgres/export.sh:/postgres/export.sh:ro",
+		"kratos-db-dump:/dump",
+		"command: []",
+		`user: "0:0"`,
+		// Kratos must not create its schema in the empty new cluster before the
+		// restore has run.
+		"kratos-db-import:\n        condition: service_completed_successfully",
+	}
+	for _, token := range mustContain {
+		if !bytes.Contains(compose, []byte(token)) {
+			t.Errorf("kratos mode compose must contain %q\ncompose:\n%s", token, compose)
+		}
+	}
+
+	// The exporter's legacy mount is the one that must stay writable.
+	exportIdx := bytes.Index(compose, []byte("\n  kratos-db-export:\n"))
+	if exportIdx < 0 {
+		t.Fatalf("kratos-db-export service missing\ncompose:\n%s", compose)
+	}
+	block := compose[exportIdx+1:]
+	if next := bytes.Index(block, []byte("\n\n  ")); next >= 0 {
+		block = block[:next]
+	}
+	if !bytes.Contains(block, []byte("- kratos-db-data:/legacy\n")) {
+		t.Errorf("kratos-db-export must mount the legacy volume read-write; pg_ctl writes WAL and a pid file\nblock:\n%s", block)
+	}
+	if bytes.Contains(block, []byte("kratos-db-data:/legacy:ro")) {
+		t.Errorf("kratos-db-export mounts the legacy volume read-only; the old cluster cannot start that way\nblock:\n%s", block)
+	}
+
+	// kratos-migrate must no longer wait on kratos-db directly, or it races the
+	// restore.
+	migrateIdx := bytes.Index(compose, []byte("\n  kratos-migrate:\n"))
+	if migrateIdx < 0 {
+		t.Fatalf("kratos-migrate service missing\ncompose:\n%s", compose)
+	}
+	migrateBlock := compose[migrateIdx+1:]
+	if next := bytes.Index(migrateBlock, []byte("\n\n  ")); next >= 0 {
+		migrateBlock = migrateBlock[:next]
+	}
+	if bytes.Contains(migrateBlock, []byte("kratos-db:\n        condition:")) {
+		t.Errorf("kratos-migrate must depend on kratos-db-import, not on kratos-db\nblock:\n%s", migrateBlock)
+	}
+}
+
+// TestGenerate_Postgres_UpgradeScriptsWritten verifies that the bundle actually
+// carries the two scripts the compose services bind-mount, executable, and that
+// each one keeps the guard its correctness depends on. Asserting on the content
+// rather than on the call is deliberate: a script that renders but has lost its
+// standard_conforming_strings check produces a dump PostgreSQL 19 silently
+// refuses to load.
+func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
+	_, outputDir := renderComposeAndDir(t, localKratosConfig())
+
+	cases := []struct {
+		name        string
+		mustContain []string
+	}{
+		{
+			name: "export.sh",
+			mustContain: []string{
+				"EXPECTED_MAJOR=17",
+				"show standard_conforming_strings",
+				"postmaster.pid",
+				"VIBEWARDEN_PG_FORCE_EXPORT",
+				"gosu postgres",
+			},
+		},
+		{
+			name: "import.sh",
+			mustContain: []string{
+				"ON_ERROR_STOP=1",
+				"--single-transaction",
+				"docker compose --profile pg-upgrade run --rm kratos-db-export",
+				"row-counts.env",
+			},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(outputDir, "postgres", tc.name)
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("expected postgres/%s to exist: %v", tc.name, err)
+			}
+			if perm := info.Mode().Perm(); perm != 0o750 {
+				t.Errorf("postgres/%s mode = %o, want 750", tc.name, perm)
+			}
+			data, err := os.ReadFile(path) // #nosec G304 -- path is built from t.TempDir()
+			if err != nil {
+				t.Fatalf("reading postgres/%s: %v", tc.name, err)
+			}
+			for _, want := range tc.mustContain {
+				if !bytes.Contains(data, []byte(want)) {
+					t.Errorf("postgres/%s is missing %q:\n%s", tc.name, want, data)
+				}
+			}
+		})
+	}
+
+	// pg_dumpall's CREATE ROLE / CREATE DATABASE statements collide with what
+	// initdb already created from POSTGRES_USER/POSTGRES_DB on the new cluster,
+	// which would force the restore to run with ON_ERROR_STOP off.
+	data, err := os.ReadFile(filepath.Join(outputDir, "postgres", "export.sh")) // #nosec G304 -- path is built from t.TempDir()
+	if err != nil {
+		t.Fatalf("reading postgres/export.sh: %v", err)
+	}
+	if pgDumpAllCallRe.Match(data) {
+		t.Errorf("export.sh calls pg_dumpall; it must dump the single database only:\n%s", data)
+	}
+}
+
+// TestGenerate_Postgres_UpgradeArtifactsOmittedWhenNotOwned verifies that
+// neither the scripts nor the services are emitted when VibeWarden does not own
+// the PostgreSQL volume: an external database URL, external Kratos, or a
+// non-kratos auth mode. Emitting an upgrade path for a database the user manages
+// would be a dangling artifact at best and a destructive suggestion at worst.
+func TestGenerate_Postgres_UpgradeArtifactsOmittedWhenNotOwned(t *testing.T) {
+	external := localKratosConfig()
+	external.Database.ExternalURL = "postgres://user:pass@db.example.com:5432/kratos?sslmode=require"
+
+	externalKratos := localKratosConfig()
+	externalKratos.Kratos.External = true
+
+	noAuth := &config.Config{
+		Server:   config.ServerConfig{Host: "127.0.0.1", Port: 8080},
+		Upstream: config.UpstreamConfig{Host: "127.0.0.1", Port: 3000},
+		Auth:     config.AuthConfig{Mode: config.AuthModeNone},
+	}
+
+	tests := []struct {
+		name string
+		cfg  *config.Config
+	}{
+		{"external database url", external},
+		{"external kratos", externalKratos},
+		{"auth mode none", noAuth},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			compose, outputDir := renderComposeAndDir(t, tt.cfg)
+
+			for _, absent := range []string{
+				"kratos-db-import:",
+				"kratos-db-export:",
+				"kratos-db-store:",
+				"kratos-db-dump:",
+				"postgres:17-alpine",
+			} {
+				if bytes.Contains(compose, []byte(absent)) {
+					t.Errorf("compose contains %q, want absent\ncompose:\n%s", absent, compose)
+				}
+			}
+			for _, name := range []string{"export.sh", "import.sh"} {
+				if _, err := os.Stat(filepath.Join(outputDir, "postgres", name)); err == nil {
+					t.Errorf("bundle contains postgres/%s, want absent", name)
+				}
+			}
+		})
 	}
 }
 

@@ -111,7 +111,7 @@ security_headers:
 ```yaml
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     container_name: myapp-postgres
     restart: unless-stopped
     environment:
@@ -119,7 +119,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB:       ${POSTGRES_DB}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data:/var/lib/postgresql
     networks:
       - myapp
     healthcheck:
@@ -130,7 +130,7 @@ services:
 
   # App-level Postgres (separate DB for your Django app)
   app-postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     container_name: myapp-app-postgres
     restart: unless-stopped
     environment:
@@ -138,7 +138,7 @@ services:
       POSTGRES_PASSWORD: ${APP_DB_PASSWORD}
       POSTGRES_DB:       ${APP_DB_NAME}
     volumes:
-      - app_postgres_data:/var/lib/postgresql/data
+      - app_postgres_data:/var/lib/postgresql
     networks:
       - myapp
     healthcheck:

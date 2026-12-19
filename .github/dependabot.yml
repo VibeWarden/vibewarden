@@ -147,23 +147,16 @@ updates:
       prefix: "deps(compose)"
     labels:
       - tech-debt
-    # Some majors are pinned deliberately (ADR-113). Without these rules
-    # Dependabot reopens the same rejected PR every Monday. Minor and patch
-    # updates keep flowing for all of them, so security patching is unaffected.
-    #
-    # The `redis` major-version rule that ADR-113 §3 added is gone: the rate
-    # limit store is now valkey/valkey (#1497), which is watched with no
-    # exemption. The two `openbao` rules (#1291, #1505) are gone as well: the
-    # hold was lifted in #1655 (ADR-119), so OpenBao minors and majors flow
-    # again and the next break surfaces as a PR rather than as a silent hold.
-    ignore:
-      # postgres 17 -> 18 changes the catalog version, so an existing
-      # kratos-db volume refuses to start, and PG18's checksum-enabled initdb
-      # makes pg_upgrade recovery worse. Revisit when VibeWarden owns a volume
-      # migration path, or at PG17 EOL (November 2029).
-      - dependency-name: "postgres"
-        update-types:
-          - version-update:semver-major
+    # No compose major is held any more, so this ecosystem has no ignore rules.
+    # All three of ADR-113's holding measures are discharged: the `redis` rule
+    # went with the move to valkey/valkey (#1497), the two `openbao` rules
+    # (#1291, #1505) went when the hold was lifted in #1655 (ADR-119), and the
+    # `postgres` rule went in #1656 (ADR-120), which gave the generated stack a
+    # volume upgrade path. A future Postgres major now arrives as an ordinary
+    # PR; moving it means bumping the live pin, bumping the kratos-db-export
+    # legacy pin and EXPECTED_MAJOR with it, and adding an upgrade-guide
+    # section — internal/config/templates/image_pins_test.go fails until the
+    # exporter moves with the server.
 
   # GitHub Actions — keep CI actions pinned to latest.
   - package-ecosystem: github-actions

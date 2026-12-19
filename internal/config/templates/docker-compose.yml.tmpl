@@ -17,6 +17,8 @@ name: {{ .ComposeProjectName }}
 #   kratos      — Ory Kratos identity server
 {{- if eq .Database.ExternalURL "" }}
 #   kratos-db   — PostgreSQL for Kratos (local container; set database.external_url to use an external instance)
+#   kratos-db-import — One-shot container that restores a pre-upgrade PostgreSQL export, or refuses to start the stack on an empty database
+#   kratos-db-export — One-shot container that dumps a pre-upgrade PostgreSQL volume (profile: pg-upgrade, run by hand)
 {{- end }}
 {{- end }}
 {{- if .Secrets.UsesOpenBao }}
@@ -201,14 +203,12 @@ services:
 {{- if eq .Database.ExternalURL "" }}
 
   kratos-db:
-    # Pinned to 17 deliberately, not bumped to 18 — see VibeWarden ADR-113:
-    # https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-113-deliberate-major-version-pins-postgres-17-redis-7.md
-    # Every Postgres major bumps the catalog version, so an existing data
-    # volume refuses to start under an 18 image, and PG18's initdb enables
-    # data checksums, so pg_upgrade also needs --no-data-checksums on the new
-    # cluster. No PG18 feature is reachable from VibeWarden. Minor and patch
-    # 17.x bumps still flow; .github/dependabot.yml ignores the major only.
-    image: postgres:17-alpine
+    # The 17 hold is over — see VibeWarden ADR-120:
+    # https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-120-postgres-19-upgrade-path.md
+    # A stack created before this release keeps its data in kratos-db-data; the
+    # kratos-db-export / kratos-db-import pair below moves it here. Postgres
+    # majors now flow as ordinary Dependabot PRs again.
+    image: postgres:19-alpine
     restart: unless-stopped
     env_file:
       - ./.credentials
@@ -217,7 +217,11 @@ services:
       POSTGRES_USER: kratos
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - kratos-db-data:/var/lib/postgresql/data
+      # Upstream's 18+ layout: one mount at /var/lib/postgresql, which puts the
+      # cluster in /var/lib/postgresql/19/docker. Majors sit side by side in one
+      # volume, so the next major needs no new volume
+      # (docker-library/postgres#1259).
+      - kratos-db-store:/var/lib/postgresql
     networks:
       - {{ .InternalNetworkName }}
     healthcheck:
@@ -225,6 +229,65 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+
+  # One-shot guard. Runs on every boot on the new major, so there is no extra
+  # image to pull. On a fresh stack it exits immediately. On a stack whose data
+  # is still on the old major it either restores the export or refuses to let
+  # the stack come up with an empty database, printing the one command that
+  # fixes it (ADR-120).
+  #
+  # `command: []` is load-bearing: without it the image's CMD ["postgres"] is
+  # appended to the script's argument list.
+  kratos-db-import:
+    # Must match the kratos-db pin above.
+    image: postgres:19-alpine
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/postgres/import.sh"]
+    command: []
+    env_file:
+      - ./.credentials
+    environment:
+      POSTGRES_DB: kratos
+      POSTGRES_USER: kratos
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGHOST: kratos-db
+    volumes:
+      # Pre-upgrade data, read-only: this service only reads PG_VERSION from it.
+      - kratos-db-data:/legacy:ro
+      - kratos-db-dump:/dump
+      - ./postgres/import.sh:/postgres/import.sh:ro
+    depends_on:
+      kratos-db:
+        condition: service_healthy
+    networks:
+      - {{ .InternalNetworkName }}
+    restart: "no"
+
+  # One-shot exporter on the OLD major, behind a profile so that a fresh stack
+  # never pulls it. Run by hand, once, with the stack down:
+  #
+  #   docker compose down
+  #   docker compose --profile pg-upgrade run --rm kratos-db-export
+  #   docker compose up -d
+  kratos-db-export:
+    # vibewarden-legacy-pin: must match the major of the data in kratos-db-data,
+    # not the live server above. Held at 17 on purpose (ADR-120).
+    image: postgres:17-alpine  # vibewarden-legacy-pin
+    profiles:
+      - pg-upgrade
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/postgres/export.sh"]
+    command: []
+    environment:
+      POSTGRES_DB: kratos
+      POSTGRES_USER: kratos
+    volumes:
+      # Read-write, unlike the import side: pg_ctl cannot start the cluster
+      # without writing WAL and a pid file. Nothing else touches it.
+      - kratos-db-data:/legacy
+      - kratos-db-dump:/dump
+      - ./postgres/export.sh:/postgres/export.sh:ro
+    restart: "no"
 
   kratos-migrate:
     image: oryd/kratos:v26.2.0
@@ -237,8 +300,10 @@ services:
     volumes:
       - ./kratos:/etc/kratos:ro
     depends_on:
-      kratos-db:
-        condition: service_healthy
+      # Not kratos-db directly: the restore has to happen before Kratos creates
+      # its schema, or it would do so in the empty new cluster (ADR-120).
+      kratos-db-import:
+        condition: service_completed_successfully
     networks:
       - {{ .InternalNetworkName }}
 {{- end }}
@@ -577,7 +642,18 @@ networks:
 
 volumes:
 {{- if and (eq (printf "%s" .Auth.Mode) "kratos") (not .Kratos.External) (eq .Database.ExternalURL "") }}
+  # Live PostgreSQL storage, mounted at /var/lib/postgresql so that every major
+  # lands in its own subdirectory of one volume (ADR-120).
+  kratos-db-store:
+  # Pre-upgrade PostgreSQL storage, written by stacks created before the
+  # PostgreSQL 19 upgrade. Kept, not renamed and not deleted: on an upgraded
+  # stack it holds the only copy of the pre-migration data, so it is the
+  # rollback path. Empty on a fresh stack, where it can safely be removed once
+  # the stack is running.
   kratos-db-data:
+  # Dump handed from kratos-db-export to kratos-db-import, plus the markers that
+  # make both one-shots idempotent.
+  kratos-db-dump:
 {{- end }}
 {{- if .TLS.Enabled }}
   vibewarden-data:

@@ -563,6 +563,108 @@ RESP, and no local container is generated in that case.
 
 ---
 
+### PostgreSQL 17 → 19 (v0.26.0)
+
+Only affects projects whose generated stack runs its own database — `auth.mode:
+kratos`, Kratos managed locally, and no `database.external_url`. If you point
+VibeWarden at your own or a managed Postgres, nothing here applies.
+
+The generated stack moves from `postgres:17-alpine` to `postgres:19-alpine`, and
+the data volume moves with it. **Your existing data is not readable by the new
+image in place**, for two independent reasons: every Postgres major changes the
+catalog version, and from version 18 the official image puts the cluster in
+`/var/lib/postgresql/<major>/docker` with the `VOLUME` one level up
+([docker-library/postgres#1259](https://github.com/docker-library/postgres/pull/1259)),
+so the old `kratos-db-data` volume is not even in the right place any more.
+
+So the regenerated stack carries its own upgrade path: one command, run once,
+with the stack down. Your old volume is never written to.
+
+```bash
+vibew generate                 # or `vibew bundle`, then deploy the bundle
+docker compose up -d           # kratos-db-import stops here and tells you this
+docker compose down
+docker compose --profile pg-upgrade run --rm kratos-db-export
+docker compose up -d
+```
+
+What each step does:
+
+- `docker compose up -d` brings up an empty Postgres 19 cluster on the new
+  `kratos-db-store` volume. The one-shot `kratos-db-import` service sees that
+  your data is still on 17, **exits 1 and prints the command above**. Kratos and
+  `kratos-migrate` wait on it, so nothing is written anywhere and no schema is
+  created on the empty cluster. This is deliberate: a stack that silently came up
+  with an empty user database would look fine and have no users.
+- `kratos-db-export` runs Postgres **17** (the only image that can read your data
+  directory), starts a socket-only cluster off the old volume, `pg_dump`s the
+  `kratos` database plus a per-table row-count manifest into the `kratos-db-dump`
+  volume, and stops the cluster cleanly. This is the one step that pulls an extra
+  image, and only stacks that are upgrading ever pull it.
+- The second `docker compose up -d` restores the dump into the new cluster in a
+  single transaction, re-counts every table against the manifest, and marks the
+  migration done. `kratos-migrate` then runs and finds nothing to apply, and your
+  existing identities log in with their existing passwords.
+
+Check it went through:
+
+```bash
+docker compose logs kratos-db-import   # "restore complete", "row counts match"
+```
+
+**Three volumes exist afterwards.** `kratos-db-store` holds the live cluster.
+`kratos-db-dump` holds the dump and the markers. `kratos-db-data` is **kept, not
+deleted**: it is still a bootable Postgres 17 cluster and is your only
+pre-upgrade copy. Leave it until you have confirmed a user can log in, then
+remove the two you no longer need:
+
+```bash
+docker volume rm <project>_kratos-db-dump <project>_kratos-db-data
+```
+
+On a fresh stack, `kratos-db-data` and `kratos-db-dump` are created empty and can
+be removed right away.
+
+!!! danger "`docker compose down -v` deletes your only pre-upgrade copy"
+    As with the TLS certificates, `down -v` (and `vibew down -v`) removes every
+    volume in the project, including `kratos-db-data`. Do not run it on a stack
+    you have just upgraded until you are satisfied with the new cluster.
+
+**Rolling back.** The old volume is untouched, so a rollback is "put the old tag
+and the old mount back": reinstall the previous VibeWarden release, regenerate,
+and the compose file pins `postgres:17-alpine` with
+`kratos-db-data:/var/lib/postgresql/data` again. Anything written *after* the
+upgrade stays in `kratos-db-store` and is not carried back.
+
+!!! warning "If you roll back, use the stack, and then upgrade again"
+    The markers in `kratos-db-dump` make both one-shot services no-ops, so the
+    second upgrade would restore the *original* dump and silently drop whatever
+    the rollback-era stack wrote. Remove `<project>_kratos-db-dump` and
+    `<project>_kratos-db-store` before upgrading a second time.
+
+**Skipping a major.** `kratos-db-export` ships exactly one old major — the one
+the previous release pinned. If your data is on anything else it refuses to run
+and says which major it found, rather than reading a data directory its binaries
+do not understand. Your old volume stays bootable by its own major, so the way
+out is to step through releases one at a time. Upgrade through this release
+rather than past it.
+
+Other things the export refuses to do, each with the reason printed:
+
+| Refusal | Why |
+|---|---|
+| `postmaster.pid` is present in the old volume | Another container may still be running on that data directory, and two postmasters on one directory corrupt it. Run `docker compose down` first. If the old stack crashed and you are sure nothing holds the volume, re-run with `VIBEWARDEN_PG_FORCE_EXPORT=1`. |
+| Databases other than `kratos` exist on the old cluster | You created them by hand; the upgrade moves only the database VibeWarden owns. Dump them yourself first. |
+| `standard_conforming_strings` is off | PostgreSQL 19 refuses to load a pre-19 dump taken with it off, so the export stops before producing one you could not restore. |
+| The new database already holds tables | Restoring over live data is the only irreversible step in this flow, so it is refused rather than guessed at. |
+
+The dev stack in the VibeWarden repo itself (`docker-compose.yml` at the repo
+root) carries none of this: its data is disposable. If a pre-existing
+`postgres_data` volume makes the container exit with "database files are
+incompatible", clear it with `docker compose down -v`.
+
+---
+
 ### OpenBao storage backend: `file` → `pebbledb` (v0.26.0)
 
 Only affects projects with `secrets.store: openbao` **and** `profile: prod` —
