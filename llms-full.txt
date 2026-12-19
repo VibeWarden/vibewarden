@@ -208,6 +208,11 @@ Containers started by vibew dev:
   vibewarden        The security sidecar (Caddy embedding all middleware)
   kratos            Identity server (only when auth.mode: kratos)
   kratos-db         Postgres for Kratos (only when auth.mode: kratos and no external DB)
+  kratos-db-import  One-shot guard that runs before kratos-migrate (same condition as
+                    kratos-db). Exits 0 on a fresh stack. If it finds a pre-upgrade
+                    PostgreSQL volume and no export, it exits 1 and holds the rest of
+                    the stack off the empty cluster until you run the documented
+                    export command (see "Kratos unreachable" below).
   openbao           Secrets manager (only when secrets.enabled: true and secrets.store: openbao)
 
 Your app runs outside Docker and is reached via host.docker.internal.
@@ -2149,6 +2154,27 @@ in the current project to stamp fresh labels.
       kratos-migrate). "password authentication failed" means a stale kratos-db
       volume; see doctor check 10 above. vibew generate does NOT fix this case.
     - Schema migration failed for any other reason (check: vibew logs kratos-migrate)
+    - kratos-migrate never ran because kratos-db-import exited 1 (check:
+      vibew logs kratos-db-import). Since the PostgreSQL 17 → 19 bump in v0.26.0
+      there are two distinct causes, and the log line says which one. Read it:
+      the fix for one does nothing for the other. In both cases nothing has been
+      written anywhere.
+      (a) "this stack's PostgreSQL data is still on major 17" — the volume holds
+          pre-upgrade data and no export exists yet. Stop the stack, run the
+          one-shot export, bring it back up.
+            docker compose -f .vibewarden/generated/docker-compose.yml down
+            docker compose -f .vibewarden/generated/docker-compose.yml \
+              --profile pg-upgrade run --rm kratos-db-export
+            vibew dev
+          Do NOT pass -v to down: kratos-db-data is the only pre-upgrade copy.
+      (b) "did not accept connections within <N>s" — the export is present, but
+          the new kratos-db server never came up inside the wait (default 120s,
+          wall-clock). Running the export again does NOT help. Check why the
+          server is not accepting connections, then retry; raise the bound only
+          if the host is simply slow (the generated compose passes the variable
+          through to the import container).
+            vibew logs kratos-db --tail 100
+            VIBEWARDEN_PG_WAIT_SECONDS=300 vibew dev
     - Insufficient memory (Docker Desktop needs at least 4 GB)
 
 ### Containers stuck in restart loop

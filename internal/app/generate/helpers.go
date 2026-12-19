@@ -19,6 +19,22 @@ func NeedsRedis(cfg *config.Config) bool {
 	return cfg.RateLimit.Store == "redis" && !cfg.RateLimit.Redis.HasExternalURL()
 }
 
+// NeedsPostgresUpgradeScripts returns true if the postgres/export.sh and
+// postgres/import.sh upgrade scripts should be written into the bundle. This is
+// exactly the condition the kratos-db service itself renders under: auth.mode is
+// "kratos", Kratos is managed locally, and no external database URL is set, so
+// the generated stack owns its PostgreSQL volume and is the only thing that can
+// move it to a new major (ADR-120).
+//
+// A user-managed external PostgreSQL is out of scope — VibeWarden does not own
+// that volume — and emitting the scripts with no kratos-db to upgrade would be a
+// dangling artifact.
+func NeedsPostgresUpgradeScripts(cfg *config.Config) bool {
+	return cfg.Auth.Mode == config.AuthModeKratos &&
+		!cfg.Kratos.External &&
+		cfg.Database.ExternalURL == ""
+}
+
 // NeedsObservability returns true if the config requires the observability
 // stack (Prometheus, Grafana, Loki, Promtail) in the generated compose.
 func NeedsObservability(cfg *config.Config) bool {

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -33,10 +34,19 @@ const internalRoot = "../../../internal"
 const springBootDockerfilePath = "../../../examples/spring-boot/Dockerfile"
 
 // imagePinRe captures the name and tag of a `image: <name>:<tag>` line in a
-// compose file or compose template. Templated references such as
-// `image: {{ .SidecarImage }}` and `image: ${VIBEWARDEN_APP_IMAGE:-...}` do not
-// match, since `{`, `}` and `$` are outside the name character class.
-var imagePinRe = regexp.MustCompile(`(?m)^\s*image:\s*([A-Za-z0-9][A-Za-z0-9./_-]*):([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:#.*)?$`)
+// compose file or compose template, plus the trailing comment if there is one.
+// Templated references such as `image: {{ .SidecarImage }}` and
+// `image: ${VIBEWARDEN_APP_IMAGE:-...}` do not match, since `{`, `}` and `$` are
+// outside the name character class.
+var imagePinRe = regexp.MustCompile(`(?m)^\s*image:\s*([A-Za-z0-9][A-Za-z0-9./_-]*):([A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:#(.*))?$`)
+
+// legacyPinMarker is the trailing-comment marker that exempts a pin from the
+// one-tag-per-image rule below. It exists for exactly one case: the
+// kratos-db-export service pins the *previous* Postgres major on purpose,
+// because its binaries have to read a data directory written by that major
+// (ADR-120). Without the marker, parseImagePins and templatePins would report
+// the second Postgres tag as drift.
+const legacyPinMarker = "vibewarden-legacy-pin"
 
 // unmonitoredTemplateImages lists images pinned in the templates that have no
 // counterpart in the dev compose file, together with the reason. Nothing bumps
@@ -52,11 +62,50 @@ var unmonitoredTemplateImages = map[string]string{
 // same image inside one source must agree, so a single tag per name is enough.
 type imagePins map[string]string
 
+// pinScan holds the result of scanning one source (or the whole template tree)
+// for image pins: the live pins, the pins carrying legacyPinMarker, and the file
+// each one came from so failures can name it.
+type pinScan struct {
+	live         imagePins
+	legacy       imagePins
+	origin       map[string]string
+	legacyOrigin map[string]string
+}
+
+func newPinScan() pinScan {
+	return pinScan{
+		live:         imagePins{},
+		legacy:       imagePins{},
+		origin:       map[string]string{},
+		legacyOrigin: map[string]string{},
+	}
+}
+
+// add records one regex match against source, routing it to the live or the
+// legacy map, and reports an error when the same image is pinned to two
+// different tags within the same bucket.
+func (s pinScan) add(t *testing.T, source string, m []string) {
+	t.Helper()
+
+	name, tag, comment := m[1], m[2], m[3]
+	pins, origin, kind := s.live, s.origin, ""
+	if strings.Contains(comment, legacyPinMarker) {
+		pins, origin, kind = s.legacy, s.legacyOrigin, " legacy"
+	}
+	if existing, ok := pins[name]; ok && existing != tag {
+		t.Errorf("%s pins conflicting%s tags %q (%s) and %q for image %q — all services must share one tag",
+			source, kind, existing, origin[name], tag, name)
+		return
+	}
+	pins[name] = tag
+	origin[name] = source
+}
+
 // parseImagePins extracts the image pins from content. It reports an error for
 // every image pinned to two different tags within the same source, and fails
 // the test if content pins no image at all — a zero-match regex would make the
 // drift assertions vacuously true.
-func parseImagePins(t *testing.T, source, content string) imagePins {
+func parseImagePins(t *testing.T, source, content string) pinScan {
 	t.Helper()
 
 	matches := imagePinRe.FindAllStringSubmatch(content, -1)
@@ -64,27 +113,18 @@ func parseImagePins(t *testing.T, source, content string) imagePins {
 		t.Fatalf("%s: no image pin found — has the image reference syntax moved?", source)
 	}
 
-	pins := make(imagePins, len(matches))
+	scan := newPinScan()
 	for _, m := range matches {
-		name, tag := m[1], m[2]
-		if existing, ok := pins[name]; ok && existing != tag {
-			t.Errorf("%s pins conflicting tags %q and %q for image %q — all services must share one tag",
-				source, existing, tag, name)
-			continue
-		}
-		pins[name] = tag
+		scan.add(t, source, m)
 	}
-	return pins
+	return scan
 }
 
-// templatePins returns the image pins found across every embedded *.tmpl file,
-// keyed by image name. The template file each pin came from is returned
-// alongside so failures can name it.
-func templatePins(t *testing.T) (imagePins, map[string]string) {
+// scanTemplates returns the image pins found across every embedded *.tmpl file.
+func scanTemplates(t *testing.T) pinScan {
 	t.Helper()
 
-	pins := imagePins{}
-	origin := map[string]string{}
+	scan := newPinScan()
 
 	err := fs.WalkDir(templates.FS, ".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -99,14 +139,7 @@ func templatePins(t *testing.T) (imagePins, map[string]string) {
 			return readErr
 		}
 		for _, m := range imagePinRe.FindAllStringSubmatch(string(data), -1) {
-			name, tag := m[1], m[2]
-			if existing, ok := pins[name]; ok && existing != tag {
-				t.Errorf("templates pin conflicting tags %q (%s) and %q (%s) for image %q — all services must share one tag",
-					existing, origin[name], tag, path, name)
-				continue
-			}
-			pins[name] = tag
-			origin[name] = path
+			scan.add(t, path, m)
 		}
 		return nil
 	})
@@ -114,13 +147,24 @@ func templatePins(t *testing.T) (imagePins, map[string]string) {
 		t.Fatalf("walking embedded templates: %v", err)
 	}
 
-	if len(pins) == 0 {
+	if len(scan.live) == 0 {
 		t.Fatal("no image pin found in any embedded template — has the image reference syntax moved?")
 	}
-	return pins, origin
+	return scan
 }
 
-// devComposePins returns the image pins of the repo-root docker-compose.yml.
+// templatePins returns the live image pins found across every embedded *.tmpl
+// file, keyed by image name, together with the template each pin came from.
+// Legacy pins are deliberately excluded: they track history, not upstream.
+func templatePins(t *testing.T) (imagePins, map[string]string) {
+	t.Helper()
+
+	scan := scanTemplates(t)
+	return scan.live, scan.origin
+}
+
+// devComposePins returns the live image pins of the repo-root
+// docker-compose.yml.
 func devComposePins(t *testing.T) imagePins {
 	t.Helper()
 
@@ -128,7 +172,7 @@ func devComposePins(t *testing.T) imagePins {
 	if err != nil {
 		t.Fatalf("reading %s: %v", devComposePath, err)
 	}
-	return parseImagePins(t, devComposePath, string(data))
+	return parseImagePins(t, devComposePath, string(data)).live
 }
 
 // sortedNames returns the image names of pins in a stable order so failures
@@ -294,6 +338,109 @@ func TestIntegrationTestImagePins_MatchDevCompose(t *testing.T) {
 			t.Errorf("image pin drift for %s: %s uses %q but %s uses %q — bump both together",
 				name, devComposePath, devPins[name], origin[name], testPins[name])
 		}
+	}
+}
+
+// previousPostgresMajor is the Postgres major the generated stack pinned before
+// ADR-120 (ADR-113 §2 pinned 17), and therefore the only major the
+// kratos-db-export service can read a data directory from. It is restated here
+// so that moving the legacy pin is a deliberate act: an upgrade path that
+// exports a major no released VibeWarden ever wrote is useless, and one that
+// exports a major the exporter image cannot read is worse.
+const previousPostgresMajor = 17
+
+// postgresMajorRe captures the major out of a `<major>-alpine` Postgres tag.
+var postgresMajorRe = regexp.MustCompile(`^(\d+)(?:\.\d+)*-alpine$`)
+
+// exportScriptMajorRe captures EXPECTED_MAJOR out of the export script template.
+var exportScriptMajorRe = regexp.MustCompile(`(?m)^EXPECTED_MAJOR=(\d+)\s*$`)
+
+// postgresMajor parses the major out of a Postgres image tag.
+func postgresMajor(t *testing.T, source, tag string) int {
+	t.Helper()
+
+	m := postgresMajorRe.FindStringSubmatch(tag)
+	if m == nil {
+		t.Fatalf("%s pins postgres:%s, whose major cannot be parsed — has the tag scheme changed?", source, tag)
+	}
+	major, err := strconv.Atoi(m[1])
+	if err != nil {
+		t.Fatalf("%s: parsing Postgres major from %q: %v", source, tag, err)
+	}
+	return major
+}
+
+// TestPostgresLegacyExportPin_TrailsTheLivePin verifies the invariant the
+// PostgreSQL upgrade path rests on: the kratos-db-export service runs the major
+// that wrote the data it reads, which is strictly older than the major
+// kratos-db now serves, and the export script agrees with it.
+//
+// This is the pin site no other test here can express, because it is the one
+// place where two tags for one image name are correct rather than drift
+// (ADR-120). Three things have to move together on the next major bump — the
+// live pin, the legacy exporter pin, and EXPECTED_MAJOR inside
+// postgres-export.sh.tmpl — and nothing except this test notices when one of
+// them is left behind. An exporter whose binaries do not match the data
+// directory cannot start the cluster at all, which would strand every stack
+// coming from that release.
+//
+// The dev compose file is asserted to carry no legacy pin at all: it is the one
+// file Dependabot parses, so a legacy pin there would be bumped automatically
+// and silently defeat the exemption.
+func TestPostgresLegacyExportPin_TrailsTheLivePin(t *testing.T) {
+	scan := scanTemplates(t)
+	devPins := devComposePins(t)
+
+	liveTag, ok := devPins["postgres"]
+	if !ok {
+		t.Fatalf("%s pins no postgres image — has the dev stack dropped it?", devComposePath)
+	}
+	legacyTag, ok := scan.legacy["postgres"]
+	if !ok {
+		t.Fatalf("no template pins a postgres image marked %q — the kratos-db-export service must keep "+
+			"the previous major, or a stack upgrading from it has no way to dump its data", legacyPinMarker)
+	}
+
+	live := postgresMajor(t, devComposePath, liveTag)
+	legacy := postgresMajor(t, scan.legacyOrigin["postgres"], legacyTag)
+
+	if legacy != previousPostgresMajor {
+		t.Errorf("kratos-db-export pins postgres:%s, but the previous generated pin was major %d (%s). "+
+			"The exporter's binaries must match the data directory it reads; if the supported upgrade "+
+			"source really moved, update previousPostgresMajor and docs/upgrading.md with it.",
+			legacyTag, previousPostgresMajor, scan.legacyOrigin["postgres"])
+	}
+	if legacy >= live {
+		t.Errorf("kratos-db-export pins postgres:%s but kratos-db now serves postgres:%s — "+
+			"the exporter must run an older major than the live server, or there is nothing to upgrade from",
+			legacyTag, liveTag)
+	}
+
+	data, err := templates.FS.ReadFile("postgres-export.sh.tmpl")
+	if err != nil {
+		t.Fatalf("reading postgres-export.sh.tmpl: %v", err)
+	}
+	m := exportScriptMajorRe.FindSubmatch(data)
+	if m == nil {
+		t.Fatal("postgres-export.sh.tmpl sets no EXPECTED_MAJOR — the script's refusal to read a foreign " +
+			"data directory is what keeps a wrong legacy pin from corrupting one")
+	}
+	scriptMajor, err := strconv.Atoi(string(m[1]))
+	if err != nil {
+		t.Fatalf("parsing EXPECTED_MAJOR from postgres-export.sh.tmpl: %v", err)
+	}
+	if scriptMajor != legacy {
+		t.Errorf("postgres-export.sh.tmpl expects major %d but kratos-db-export runs postgres:%s — "+
+			"bump the pin and EXPECTED_MAJOR together", scriptMajor, legacyTag)
+	}
+
+	data, err = os.ReadFile(devComposePath)
+	if err != nil {
+		t.Fatalf("reading %s: %v", devComposePath, err)
+	}
+	if devScan := parseImagePins(t, devComposePath, string(data)); len(devScan.legacy) > 0 {
+		t.Errorf("%s carries %d %s pin(s); Dependabot parses that file and would bump them, "+
+			"so legacy pins belong in the templates only", devComposePath, len(devScan.legacy), legacyPinMarker)
 	}
 }
 

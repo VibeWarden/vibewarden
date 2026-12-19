@@ -17,7 +17,7 @@ func startPostgres(ctx context.Context, t *testing.T) string { //nolint:thelper 
 	t.Helper()
 
 	container, err := tcpostgres.Run(ctx,
-		"postgres:17-alpine",
+		"postgres:19-alpine",
 		tcpostgres.WithDatabase("testdb"),
 		tcpostgres.WithUsername("testuser"),
 		tcpostgres.WithPassword("testpass"),

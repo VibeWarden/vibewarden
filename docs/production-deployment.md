@@ -78,7 +78,7 @@ You will end up with:
 # /opt/myapp/docker-compose.yml
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     container_name: myapp-postgres
     restart: unless-stopped
     environment:
@@ -86,11 +86,13 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB:       ${POSTGRES_DB}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Postgres 18+ moved PGDATA to /var/lib/postgresql/<major>/docker, so the
+      # volume mounts one level up (docker-library/postgres#1259).
+      - postgres_data:/var/lib/postgresql
     networks:
       - myapp
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10

@@ -96,6 +96,44 @@ on a half-migrated or root-owned store.
 
 ---
 
+## PostgreSQL Major Upgrade Services
+
+**Source**: ADR-120 | **Date**: 2026-12-19 | **Issue**: #1656
+
+When the generated stack owns its database, the template emits two one-shot services
+alongside `kratos-db` and writes the two scripts they bind-mount into `<bundle>/postgres/`
+(mode `0755`):
+
+- **kratos-db-import** — always present, runs the *live* image so it costs no extra pull.
+  On a fresh stack it exits 0. On a stack whose data is still on the previous major it
+  either restores the export or exits 1 with the exact command to run.
+  `kratos-migrate` depends on it with `service_completed_successfully`, which is what keeps
+  Kratos from creating its schema in the empty new cluster.
+- **kratos-db-export** — `profiles: [pg-upgrade]`, runs the *previous* major's image
+  (`# vibewarden-legacy-pin`, the only sanctioned second tag for one image name), run by
+  hand with `docker compose --profile pg-upgrade run --rm kratos-db-export`. Behind a
+  profile so that a fresh stack never pulls ~291 MB of an old Postgres for a container that
+  exits immediately.
+
+`kratos-db` mounts `kratos-db-store:/var/lib/postgresql`, not
+`.../postgresql/data`: the 18+ images moved `PGDATA` to `/var/lib/postgresql/<major>/docker`
+and the `VOLUME` one level up, which also means future majors share this volume.
+`kratos-db-data` stays declared and mounted into the two one-shots — on an upgraded stack it
+is the only pre-migration copy — and is never deleted by VibeWarden.
+
+```go
+// NeedsPostgresUpgradeScripts gates <bundle>/postgres/{export,import}.sh. It is
+// exactly the condition kratos-db itself renders under, so the scripts never
+// ship without a database to upgrade (ADR-120).
+func NeedsPostgresUpgradeScripts(cfg *config.Config) bool {
+    return cfg.Auth.Mode == config.AuthModeKratos &&
+        !cfg.Kratos.External &&
+        cfg.Database.ExternalURL == ""
+}
+```
+
+---
+
 ## Observability Profile
 
 **Source**: ADR-008 | **Date**: 2026-03-28 | **Issue**: #282

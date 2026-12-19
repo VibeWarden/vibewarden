@@ -42,16 +42,23 @@ service name (`postgres`) as the hostname on the internal Docker network.
 ```yaml
 services:
   postgres:
-    image: postgres:17-alpine
+    image: postgres:19-alpine
     restart: unless-stopped
     environment:
       POSTGRES_USER:     ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
       POSTGRES_DB:       ${POSTGRES_DB}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      # Postgres 18+ moved PGDATA to /var/lib/postgresql/<major>/docker, so the
+      # volume mounts one level up (docker-library/postgres#1259).
+      - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      # Probe the TCP port, not the unix socket. On the first boot of an empty
+      # volume the Postgres entrypoint runs a temporary server with
+      # listen_addresses='' for its init scripts; a socket-based `pg_isready`
+      # reports "accepting connections" then, and anything that waits on
+      # service_healthy and connects over the network gets refused.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -473,23 +480,33 @@ minor-version security patches automatically. For local Docker Compose Postgres:
 
 - Enable `pg_stat_statements` for query monitoring.
 - Run `VACUUM ANALYZE` weekly via a cron job.
-- Pin the Postgres image to a minor version (e.g. `postgres:17.2-alpine`) and
+- Pin the Postgres image to a minor version (e.g. `postgres:19.0-alpine`) and
   update deliberately.
 - Monitor disk usage: `SELECT pg_size_pretty(pg_database_size('vibewarden'));`
 
-### Why the generated stack pins Postgres 17, not 18
+### Major versions and the `/var/lib/postgresql` mount
 
 Both the dev `docker-compose.yml` and the compose file `vibew generate` emits pin
-`postgres:17-alpine` deliberately, and Dependabot is configured to ignore the major
-bump. Every Postgres major changes the catalog version, so an existing `kratos-db`
-or `postgres_data` volume refuses to start under an 18 image, and PostgreSQL 18's
-`initdb` enables data checksums by default, which means `pg_upgrade` also needs
-`--no-data-checksums` on the new cluster. No PostgreSQL 18 feature is reachable from
-anything VibeWarden does. Minor and patch updates inside 17.x still flow normally, so
-security patching is unaffected. See
-[ADR-113](https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-113-deliberate-major-version-pins-postgres-17-redis-7.md).
+`postgres:19-alpine`. Postgres majors are no longer held back: the generated stack
+ships a supported upgrade path for its own data volume, so a new major arrives as an
+ordinary dependency update. See
+[ADR-120](https://github.com/vibewarden/vibewarden/blob/main/decisions/adr-120-postgres-19-upgrade-path.md),
+which supersedes ADR-113 §2's deliberate 17 pin.
 
-If you run your own Postgres (Strategy 2 or 3), this pin does not apply to you — use
+**The volume is mounted at `/var/lib/postgresql`, not `/var/lib/postgresql/data`.**
+From version 18 the official images put the cluster in
+`/var/lib/postgresql/<major>/docker` and declare the `VOLUME` one level up
+([docker-library/postgres#1259](https://github.com/docker-library/postgres/pull/1259)).
+Mounting the old path on an 18+ image means the volume is not the data directory at
+all: the entrypoint flags it as an unused mount and refuses to start. Mounting one
+level up also means the next major lands in the *same* volume, beside the current one.
+
+If you are upgrading an existing stack from Postgres 17, follow
+[Upgrading — PostgreSQL major upgrade](upgrading.md#postgresql-17-19-v0260). The
+generated stack dumps your old volume and restores it into the new cluster for you;
+the old volume is kept untouched as the rollback path.
+
+If you run your own Postgres (Strategy 2 or 3), none of this applies to you — use
 whichever major your provider offers.
 
 ### Connection exhaustion

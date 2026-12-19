@@ -318,6 +318,39 @@ func (s *Service) Generate(ctx context.Context, input ports.GeneratorInput, outp
 		}
 	}
 
+	// Generate the postgres/ directory when the generated stack owns its
+	// PostgreSQL volume:
+	//
+	//   export.sh — run by hand on the old major behind the pg-upgrade profile;
+	//               dumps a pre-upgrade kratos-db-data volume into kratos-db-dump.
+	//   import.sh — the kratos-db-import guard: restores that dump into the new
+	//               cluster, or refuses to let the stack come up on an empty
+	//               database (ADR-120).
+	if NeedsPostgresUpgradeScripts(cfg) {
+		postgresDir := filepath.Join(outputDir, "postgres")
+		if err := os.MkdirAll(postgresDir, permDir); err != nil {
+			return fmt.Errorf("creating postgres directory: %w", err)
+		}
+		for _, script := range []struct{ tmpl, name string }{
+			{"postgres-export.sh.tmpl", "export.sh"},
+			{"postgres-import.sh.tmpl", "import.sh"},
+		} {
+			path := filepath.Join(postgresDir, script.name)
+			if err := s.renderer.RenderToFile(script.tmpl, cfg, path, true); err != nil {
+				return fmt.Errorf("rendering postgres/%s: %w", script.name, err)
+			}
+			// 0o755, not 0o750: both scripts are bind-mounted into a container
+			// that starts as root and immediately re-execs itself as uid 70
+			// (`gosu postgres`). On a Linux bind mount the file keeps the host
+			// owner/group, so uid 70 is "other" and a group-only mode makes the
+			// re-exec fail with "Permission denied" — the same class of bug as
+			// scripts/seed-users.sh in #1346.
+			if err := os.Chmod(path, 0o755); err != nil { //nolint:gosec // the upgrade scripts must be executable by uid 70 after gosu drops privileges
+				return fmt.Errorf("setting postgres/%s permissions: %w", script.name, err)
+			}
+		}
+	}
+
 	// Generate seed-secrets.sh when the secrets plugin is enabled and has
 	// inject entries. The script is mounted into the seed-secrets init container
 	// defined in docker-compose.yml to populate OpenBao with demo values.
