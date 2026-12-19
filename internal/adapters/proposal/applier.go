@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/vibewarden/vibewarden/internal/adapters/atomicfile"
 	"github.com/vibewarden/vibewarden/internal/domain/proposal"
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
@@ -69,7 +70,11 @@ func (a *Applier) Apply(ctx context.Context, p proposal.Proposal) error {
 		return fmt.Errorf("marshaling updated config: %w", err)
 	}
 
-	if err := os.WriteFile(a.configPath, updated, 0o600); err != nil {
+	// Preserve the config file's existing mode: the sidecar reads this same
+	// file as uid 10001 from a bind mount, so silently narrowing it to 0600
+	// would make the reload that follows fail to find a readable config on the
+	// next container start (ADR-117 §7).
+	if err := atomicfile.WriteAtomic(a.configPath, updated, 0o600); err != nil {
 		return fmt.Errorf("writing config file: %w", err)
 	}
 

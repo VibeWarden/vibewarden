@@ -8,6 +8,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/vibewarden/vibewarden/internal/adapters/atomicfile"
 	"github.com/vibewarden/vibewarden/internal/domain/scaffold"
 )
 
@@ -131,19 +132,19 @@ func UpsertFields(
 // preserves document-level head and foot comments (which is where yaml.v3
 // attaches trailing commented-out stanzas) and writes with the indentation of
 // src, the bytes doc was parsed from (nil for a new file: 2 spaces).
+//
+// The write goes through atomicfile.WriteAtomic so an existing file keeps its
+// mode. It used to hardcode 0600, which downgraded the 0644 `vibew init`
+// writes on the first `vibew add <plugin>` and left the config unreadable to
+// the non-root sidecar (ADR-117 §7).
 func writeDoc(path string, doc *yaml.Node, src []byte) error {
 	data, err := encodeDoc(doc, src)
 	if err != nil {
 		return err
 	}
 
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, permConfig); err != nil {
-		return fmt.Errorf("writing temp file: %w", err)
-	}
-	if err := os.Rename(tmp, path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("renaming temp file: %w", err)
+	if err := atomicfile.WriteAtomic(path, data, permConfig); err != nil {
+		return fmt.Errorf("writing %s: %w", path, err)
 	}
 	return nil
 }

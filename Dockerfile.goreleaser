@@ -19,8 +19,32 @@ RUN apk upgrade --no-cache \
 # goreleaser injects the binary into the Docker build context at this path.
 COPY vibew /vibew
 
+# Non-root runtime account (ADR-117). Kept byte-for-byte in step with the
+# multi-stage Dockerfile's final stage — TestSidecarDockerfiles_FinalStageDropsRoot
+# asserts both files declare the same uid, and the compose templates' init
+# service chowns to that same uid.
+#
+# /root stays the home directory and keeps holding the cert storage, with only
+# its owner changed. Renaming the path would make an old compose file mount the
+# vibewarden-data volume where the new binary no longer writes — certs silently
+# lost plus repeated ACME issuance. See ADR-117 §2; do not "tidy" this.
+#
+# ENV HOME is explicit rather than inherited from /etc/passwd: a compose
+# `user: "10001:10001"` override bypasses the passwd lookup, which would leave
+# HOME=/ and make caddy.AppDataDir() fall back to ./caddy.
+RUN addgroup -g 10001 -S vibewarden \
+    && adduser -u 10001 -S -G vibewarden -h /root -s /sbin/nologin vibewarden \
+    && mkdir -p /root/.local/share/caddy /root/.config/caddy /.vibewarden \
+    && chown -R 10001:10001 /root /.vibewarden \
+    && chmod 700 /root /root/.local/share/caddy /.vibewarden
+ENV HOME=/root
+
 # VibeWarden listens on 8443 by default (HTTPS with self-signed cert).
 EXPOSE 8443
+
+# Numeric, not the account name, so `docker inspect --format '{{.Config.User}}'`
+# reports 10001:10001 and Kubernetes runAsNonRoot can verify it.
+USER 10001:10001
 
 ENTRYPOINT ["/vibew"]
 CMD ["serve"]

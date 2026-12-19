@@ -649,8 +649,64 @@ func TestBundleSidecar_ResourceLimits_ValidYAML(t *testing.T) {
 		if _, ok := doc.Services["vibewarden"]; !ok {
 			t.Errorf("rendered sidecar compose has no vibewarden service:\n%s", compose)
 		}
-		if len(doc.Services) != 1 {
-			t.Errorf("sidecar compose should define only the vibewarden service, got %d", len(doc.Services))
+		// The sidecar and its one-shot volume-ownership init container, and
+		// nothing else: the multi-app bundle must not grow services silently.
+		if _, ok := doc.Services["vibewarden-init"]; !ok {
+			t.Errorf("rendered sidecar compose has no vibewarden-init service:\n%s", compose)
 		}
+		if len(doc.Services) != 2 {
+			t.Errorf("sidecar compose should define only vibewarden and vibewarden-init, got %d", len(doc.Services))
+		}
+	}
+}
+
+// TestBundleSidecar_InitServiceChownsVolume asserts the shape of the one-shot
+// ownership-alignment container in the multi-app bundle.
+//
+// Each assertion here is a bug that shipped or nearly shipped: a missing
+// `command: []` leaves the image's CMD ["serve"] appended to the chown argv so
+// the container exits non-zero; a missing `user: "0:0"` makes the chown run as
+// the very uid it is trying to grant, which fails on a root-owned volume; and a
+// uid that drifts from the Dockerfiles' USER line fixes the ownership to the
+// wrong account, which looks like success and fails at the next read.
+func TestBundleSidecar_InitServiceChownsVolume(t *testing.T) {
+	compose := renderMultiSiteSidecarCompose(t, config.ServerConfig{Port: 443})
+
+	var doc struct {
+		Services map[string]struct {
+			User       string   `yaml:"user"`
+			Entrypoint []string `yaml:"entrypoint"`
+			Command    []string `yaml:"command"`
+			Volumes    []string `yaml:"volumes"`
+			Restart    string   `yaml:"restart"`
+		} `yaml:"services"`
+	}
+	if err := yaml.Unmarshal([]byte(compose), &doc); err != nil {
+		t.Fatalf("rendered sidecar compose is not valid YAML: %v\n%s", err, compose)
+	}
+
+	init, ok := doc.Services["vibewarden-init"]
+	if !ok {
+		t.Fatalf("rendered sidecar compose has no vibewarden-init service:\n%s", compose)
+	}
+	if init.User != "0:0" {
+		t.Errorf("vibewarden-init user = %q, want \"0:0\" (it must be root to chown a root-owned volume)", init.User)
+	}
+	if got, want := strings.Join(init.Entrypoint, " "), "/bin/chown -R 10001:10001 /data"; got != want {
+		t.Errorf("vibewarden-init entrypoint = %q, want %q", got, want)
+	}
+	if init.Command == nil || len(init.Command) != 0 {
+		t.Errorf("vibewarden-init command = %v, want an explicit empty list so the image's CMD is not appended to chown", init.Command)
+	}
+	if got, want := strings.Join(init.Volumes, " "), "vibewarden-data:/data"; got != want {
+		t.Errorf("vibewarden-init volumes = %q, want %q", got, want)
+	}
+	if init.Restart != "no" {
+		t.Errorf("vibewarden-init restart = %q, want \"no\" (it is a one-shot)", init.Restart)
+	}
+
+	// The sidecar must not start until the chown has completed.
+	if !strings.Contains(compose, "vibewarden-init:\n        condition: service_completed_successfully") {
+		t.Errorf("sidecar does not depend on vibewarden-init completing successfully:\n%s", compose)
 	}
 }

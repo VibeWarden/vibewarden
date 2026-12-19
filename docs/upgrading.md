@@ -409,6 +409,77 @@ behaviours. No config change is required for either.
 
 ---
 
+### The sidecar image runs as uid 10001, not root (unreleased)
+
+`ghcr.io/vibewarden/vibewarden` used to run its entrypoint as root. It now runs
+as uid/gid `10001:10001` (account `vibewarden`). Verify with:
+
+```bash
+docker inspect ghcr.io/vibewarden/vibewarden:latest --format '{{.Config.User}}'
+# 10001:10001
+```
+
+Nothing in your `vibewarden.yaml` changes, and the certificate path inside the
+container is deliberately unchanged (`/root/.local/share/caddy`, now owned by
+uid 10001), so existing volume mounts keep working.
+
+**What does need attention is the ownership of an existing certificate volume.**
+Docker does not re-apply the image directory's ownership to a volume that already
+has content, so a `vibewarden-data` volume created by v0.24.x or earlier stays
+root-owned and the non-root sidecar cannot read the certificates it issued
+itself.
+
+- **Generated stacks**: just regenerate. `vibew bundle` / `vibew generate` now
+  emit a one-shot `vibewarden-init` service that chowns the volume before the
+  sidecar starts, and the sidecar waits on it with
+  `condition: service_completed_successfully`. It is a no-op on fresh volumes.
+  An exited `vibewarden-init` in `docker compose ps` is expected, like
+  `kratos-migrate`.
+- **Hand-written compose files, Helm, or `vibew eject` output**: run the chown
+  once, with the stack stopped.
+
+```bash
+docker compose down
+docker run --rm -v <project>_vibewarden-data:/data alpine chown -R 10001:10001 /data
+docker compose up -d
+```
+
+Use `docker volume ls` to confirm the volume name — Compose prefixes it with the
+project name.
+
+If you skip this, the sidecar refuses to start and prints that exact command.
+It fails **before** any ACME issuance, so a forgotten chown costs you a restart,
+not a Let's Encrypt rate-limit slot.
+
+Two more things must be readable by uid 10001:
+
+- **`vibewarden.yaml`**. `vibew init` writes it `0644`, and `vibew add` now
+  preserves that mode (it used to rewrite the file as `0600`, which made the
+  bind-mounted config unreadable to the container on a Linux host). If a
+  pre-upgrade `vibew add` left your config at `0600`, run
+  `chmod 644 vibewarden.yaml` — it holds `${ENV}` references, not plaintext
+  secrets.
+- **`tls.cert_path` / `tls.key_path`** under `tls.provider: external`. Run
+  `chown 10001 <key>` on the host and recreate the container.
+
+Other consequences:
+
+- `cap_add: [NET_BIND_SERVICE]` is **not** needed to bind :80/:443, now or
+  before. Docker sets `net.ipv4.ip_unprivileged_port_start=0` per container
+  network namespace. `docs/production-hardening.md` used to claim otherwise;
+  that was wrong. Rootless Podman does not set the sysctl and is not a supported
+  target.
+- Any tooling that `docker exec`s into the sidecar and writes files, or that
+  assumes cert files are owned by uid 0, needs updating.
+- The sidecar no longer writes Caddy's `autosave.json`. Nothing read it back,
+  and it contained the admin token in plaintext.
+- `make demo`, `make demo-tls` and the `docker run … generate` snippets in
+  `examples/demo-app/README.md` now pass `--user "$(id -u):$(id -g)"`, so
+  generated files stay owned by you. If you scripted that invocation yourself,
+  add the same flag.
+
+---
+
 ### Rate-limit store container is now Valkey (unreleased)
 
 Only affects projects with `rate_limit.store: redis` and no

@@ -4,8 +4,23 @@ package caddy
 import (
 	"fmt"
 
+	"github.com/caddyserver/caddy/v2"
+
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
+
+// DefaultStorageDir returns the directory certmagic writes certificates to
+// when tls.storage_path is empty: caddy.AppDataDir(), which is exactly what
+// caddy.DefaultStorage uses.
+//
+// It exists so the startup preflight can probe the real directory without the
+// application layer importing Caddy. In the published image it resolves to
+// /root/.local/share/caddy, which is also why ENV HOME is set explicitly in
+// both Dockerfiles: with HOME unset, AppDataDir falls back to the cwd-relative
+// "./caddy" and certificates land in the container's rootfs (ADR-117 §2).
+func DefaultStorageDir() string {
+	return caddy.AppDataDir()
+}
 
 // BuildCaddyConfig constructs the Caddy JSON configuration from ProxyConfig.
 // Uses Caddy's native JSON config format (not Caddyfile).

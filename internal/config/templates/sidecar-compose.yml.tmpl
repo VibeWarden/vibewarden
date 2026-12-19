@@ -39,6 +39,35 @@ services:
       - vibewarden-data:/root/.local/share/caddy
     networks:
       - vibewarden-multiapp
+    depends_on:
+      vibewarden-init:
+        condition: service_completed_successfully
+
+  # One-shot: align the cert volume's ownership with the sidecar's uid, then
+  # exit. The sidecar runs as uid 10001 (ADR-117), but a vibewarden-data volume
+  # created by a v0.24.x deployment is owned by root and Docker does not
+  # re-apply the image's ownership to an already-populated volume — so without
+  # this the upgraded sidecar cannot read the certs it issued itself.
+  #
+  # Reuses the sidecar image, so there is no second image to pull and the
+  # version stays pinned together with it. A no-op on a fresh volume.
+  #
+  # `command: []` is load-bearing: without it the image's CMD ["serve"] is
+  # appended to the chown argument list and the container exits non-zero.
+  vibewarden-init:
+    image: {{ .Image }}
+{{- if .PullPolicy }}
+    pull_policy: {{ .PullPolicy }}
+{{- end }}
+    container_name: vibewarden-init
+    user: "0:0"
+    entrypoint: ["/bin/chown", "-R", "10001:10001", "/data"]
+    command: []
+    volumes:
+      - vibewarden-data:/data
+    networks:
+      - vibewarden-multiapp
+    restart: "no"
 
 networks:
   vibewarden-multiapp:

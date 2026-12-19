@@ -11,6 +11,7 @@ import (
 
 	caddyadapter "github.com/vibewarden/vibewarden/internal/adapters/caddy"
 	fsnotifyadapter "github.com/vibewarden/vibewarden/internal/adapters/fsnotify"
+	fsprobeadapter "github.com/vibewarden/vibewarden/internal/adapters/fsprobe"
 	healthadapter "github.com/vibewarden/vibewarden/internal/adapters/health"
 	httpadapter "github.com/vibewarden/vibewarden/internal/adapters/http"
 	logadapter "github.com/vibewarden/vibewarden/internal/adapters/log"
@@ -18,6 +19,7 @@ import (
 	proposaladapter "github.com/vibewarden/vibewarden/internal/adapters/proposal"
 	healthapp "github.com/vibewarden/vibewarden/internal/app/health"
 	migratesvc "github.com/vibewarden/vibewarden/internal/app/migrate"
+	"github.com/vibewarden/vibewarden/internal/app/preflight"
 	proposalapp "github.com/vibewarden/vibewarden/internal/app/proposal"
 	"github.com/vibewarden/vibewarden/internal/app/proxy"
 	reloadsvc "github.com/vibewarden/vibewarden/internal/app/reload"
@@ -70,6 +72,18 @@ func runServe(ctx context.Context, opts serveOptions, extraPlugins ...plugins.Pl
 		slog.String("listen", fmt.Sprintf("%s:%d", cfg.Server.Host, cfg.Server.Port)),
 		slog.String("upstream", fmt.Sprintf("%s:%d", cfg.Upstream.Host, cfg.Upstream.Port)),
 	)
+
+	// Check the TLS paths are usable by the uid we run as before anything
+	// touches ACME. The image runs as uid 10001 (ADR-117), so a cert volume
+	// left root-owned by an earlier deployment fails here with the exact chown
+	// to run, instead of failing inside certmagic after an ACME round trip.
+	if err := preflight.NewService(
+		fsprobeadapter.New(),
+		caddyadapter.DefaultStorageDir(),
+		logger,
+	).CheckTLSPaths(ctx, cfg); err != nil {
+		return fmt.Errorf("startup preflight: %w", err)
+	}
 
 	// Run database migrations before plugin init when a database is configured.
 	if dbURL := cfg.Database.ResolveURL(); dbURL != "" {

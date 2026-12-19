@@ -352,12 +352,33 @@ func buildCaddyApps(cfg *ports.ProxyConfig, server map[string]any) (map[string]a
 	return apps, nil
 }
 
+// adminConfigNoPersist returns the Caddy top-level "admin" block that disables
+// config autosaving.
+//
+// Caddy writes every loaded config to $HOME/.config/caddy/autosave.json so that
+// `caddy run --resume` can pick it up. VibeWarden never resumes, nothing ever
+// reads the file back, and the JSON embeds the admin token in plaintext — so
+// the write is pure downside. Switching it off also removes a rootfs write,
+// which is what makes the documented `read_only: true` hardening recipe honest
+// (ADR-117 §4).
+//
+// This disables config persistence only. The admin endpoint itself is
+// untouched; narrowing or disabling it is a separate decision.
+func adminConfigNoPersist() map[string]any {
+	return map[string]any{
+		"config": map[string]any{
+			"persist": false,
+		},
+	}
+}
+
 // assembleTopLevelConfig constructs the final Caddy top-level configuration map
 // from the pre-built apps map. When cfg.TLS.StoragePath is non-empty the
 // file_system storage backend is configured at the top level (not inside apps.tls).
 func assembleTopLevelConfig(cfg *ports.ProxyConfig, apps map[string]any) (map[string]any, error) {
 	caddyCfg := map[string]any{
-		"apps": apps,
+		"apps":  apps,
+		"admin": adminConfigNoPersist(),
 	}
 
 	if cfg.TLS.Enabled && cfg.TLS.StoragePath != "" {

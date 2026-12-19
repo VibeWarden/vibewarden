@@ -1050,3 +1050,28 @@ func helperFindCSPHeader(t *testing.T, cfg map[string]any) (string, bool) {
 	}
 	return walk(generic)
 }
+
+// TestBuildMultiSiteConfig_DisablesConfigAutosave mirrors the single-site
+// assertion: the multi-site path loads Caddy too, so it must also stop Caddy
+// autosaving the config (which embeds the admin token) to the rootfs
+// (ADR-117 §4).
+func TestBuildMultiSiteConfig_DisablesConfigAutosave(t *testing.T) {
+	s := helperNewSite(t, "app1", helperMinimalConfig("app1.example.com", 3000))
+
+	result, err := BuildMultiSiteConfig([]*site.Site{s}, site.DefaultGlobalConfig(), nil, slog.Default())
+	if err != nil {
+		t.Fatalf("BuildMultiSiteConfig() error = %v", err)
+	}
+
+	admin, ok := result["admin"].(map[string]any)
+	if !ok {
+		t.Fatalf("admin key not found or not a map: %#v", result["admin"])
+	}
+	adminConfig, ok := admin["config"].(map[string]any)
+	if !ok {
+		t.Fatalf("admin.config not found or not a map: %#v", admin["config"])
+	}
+	if persist, ok := adminConfig["persist"].(bool); !ok || persist {
+		t.Errorf("admin.config.persist = %v, want false", adminConfig["persist"])
+	}
+}
