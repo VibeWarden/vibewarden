@@ -286,9 +286,16 @@ func (s *Service) Generate(ctx context.Context, input ports.GeneratorInput, outp
 		return fmt.Errorf("copying vibewarden.yaml to generated dir: %w", err)
 	}
 
-	// Generate openbao/config.hcl when the secrets plugin is enabled and the
-	// profile is prod. The file configures OpenBao in server mode with file
-	// storage backend and is mounted read-only into the openbao container.
+	// Generate the openbao/ directory when the secrets plugin is enabled and
+	// the profile is prod:
+	//
+	//   config.hcl  — OpenBao in server mode on the pebbledb storage backend,
+	//                 mounted read-only into the openbao container.
+	//   migrate.hcl — `bao operator migrate` source/destination pair, used once
+	//                 by openbao-init to move a pre-ADR-119 stack's data off
+	//                 the `file` backend OpenBao 2.7.0 removed.
+	//   init.sh     — the openbao-init script: runs that migration and hands
+	//                 the pebbledb volume to the openbao user.
 	if NeedsOpenBaoConfig(cfg) {
 		openbaoDir := filepath.Join(outputDir, "openbao")
 		if err := os.MkdirAll(openbaoDir, permDir); err != nil {
@@ -297,6 +304,17 @@ func (s *Service) Generate(ctx context.Context, input ports.GeneratorInput, outp
 		hclPath := filepath.Join(openbaoDir, "config.hcl")
 		if err := s.renderer.RenderToFile("openbao-config.hcl.tmpl", cfg, hclPath, true); err != nil {
 			return fmt.Errorf("rendering openbao/config.hcl: %w", err)
+		}
+		migratePath := filepath.Join(openbaoDir, "migrate.hcl")
+		if err := s.renderer.RenderToFile("openbao-migrate.hcl.tmpl", cfg, migratePath, true); err != nil {
+			return fmt.Errorf("rendering openbao/migrate.hcl: %w", err)
+		}
+		initPath := filepath.Join(openbaoDir, "init.sh")
+		if err := s.renderer.RenderToFile("openbao-init.sh.tmpl", cfg, initPath, true); err != nil {
+			return fmt.Errorf("rendering openbao/init.sh: %w", err)
+		}
+		if err := os.Chmod(initPath, 0o750); err != nil { //nolint:gosec // openbao/init.sh must be executable; 0o750 matches seed-secrets.sh
+			return fmt.Errorf("setting openbao/init.sh permissions: %w", err)
 		}
 	}
 

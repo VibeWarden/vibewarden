@@ -805,10 +805,12 @@ func TestGenerate_SeedSecretsService_NoInject_NoSeedContainer(t *testing.T) {
 // without the openbao store selected.
 var openBaoAbsentTokens = []string{
 	"openbao:",
+	"openbao-init:",
 	"seed-secrets:",
 	"VIBEWARDEN_SECRETS_OPENBAO_ADDRESS",
 	"quay.io/openbao/openbao",
 	"openbao-data:",
+	"openbao-store:",
 }
 
 // TestGenerate_BuiltinStore_NoOpenBao asserts that when secrets.enabled is true
@@ -1090,8 +1092,10 @@ func TestGenerate_OpenBaoStore_OnDiskFilesWritten(t *testing.T) {
 		t.Fatalf("Generate() unexpected error: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(outputDir, "openbao", "config.hcl")); err != nil {
-		t.Errorf("openbao/config.hcl must be written when store is openbao and profile is prod: %v", err)
+	for _, name := range []string{"config.hcl", "migrate.hcl", "init.sh"} {
+		if _, err := os.Stat(filepath.Join(outputDir, "openbao", name)); err != nil {
+			t.Errorf("openbao/%s must be written when store is openbao and profile is prod: %v", name, err)
+		}
 	}
 	if _, err := os.Stat(filepath.Join(outputDir, "seed-secrets.sh")); err != nil {
 		t.Errorf("seed-secrets.sh must be written when store is openbao and inject entries are configured: %v", err)
@@ -2312,11 +2316,83 @@ func TestGenerate_OpenBaoProdMode_PersistentVolume(t *testing.T) {
 	cfg := prodSecretsConfig()
 	compose := renderCompose(t, cfg)
 
+	// openbao-store holds the live pebbledb database (ADR-119); the legacy
+	// openbao-data volume stays declared and mounted into openbao-init, because
+	// on an upgraded stack it is the only copy of the pre-migration data.
+	if !bytes.Contains(compose, []byte("openbao-store:")) {
+		t.Error("expected 'openbao-store:' named volume in prod mode")
+	}
+	if !bytes.Contains(compose, []byte("openbao-store:/openbao/data")) {
+		t.Error("expected openbao-store volume mount on /openbao/data in prod mode")
+	}
 	if !bytes.Contains(compose, []byte("openbao-data:")) {
-		t.Error("expected 'openbao-data:' named volume in prod mode")
+		t.Error("expected the legacy 'openbao-data:' named volume to be kept in prod mode — it holds the pre-migration secrets")
 	}
 	if !bytes.Contains(compose, []byte("openbao-data:/openbao/file")) {
-		t.Error("expected openbao-data volume mount on /openbao/file in prod mode")
+		t.Error("expected openbao-data to stay mounted on /openbao/file as the migration source in prod mode")
+	}
+}
+
+// TestGenerate_OpenBaoProdMode_InitService asserts the shape of the one-shot
+// openbao-init service (ADR-119). Each assertion stands for a verified failure
+// mode: without `user: "0:0"` the chown cannot run, without `command: []` the
+// image's CMD is appended to the script's argv, without both mounts the
+// migration has no source or no destination, and without the depends_on edge
+// the server can start on a half-migrated or root-owned store.
+func TestGenerate_OpenBaoProdMode_InitService(t *testing.T) {
+	cfg := prodSecretsConfig()
+	compose := renderCompose(t, cfg)
+
+	mustContain := []string{
+		"openbao-init:",
+		`user: "0:0"`,
+		`entrypoint: ["/bin/sh", "/openbao/init.sh"]`,
+		"command: []",
+		"openbao-data:/openbao/file",
+		"openbao-store:/openbao/data",
+		"./openbao/init.sh:/openbao/init.sh:ro",
+		"./openbao/migrate.hcl:/openbao/migrate.hcl:ro",
+		"openbao-init:\n        condition: service_completed_successfully",
+	}
+	for _, token := range mustContain {
+		if !bytes.Contains(compose, []byte(token)) {
+			t.Errorf("prod compose must contain %q\ncompose:\n%s", token, compose)
+		}
+	}
+
+	// migrate.hcl must not reach /openbao/config: the image entrypoint passes
+	// the whole directory to `bao server`, and a migrate stanza there stops the
+	// server from booting.
+	if bytes.Contains(compose, []byte("/openbao/config/migrate.hcl")) {
+		t.Errorf("migrate.hcl must not be mounted inside /openbao/config\ncompose:\n%s", compose)
+	}
+}
+
+// TestGenerate_OpenBaoProdMode_SeedSecretsRunsAsRoot asserts that seed-secrets
+// pins the root user. It overrides the entrypoint with `sh`, so it never
+// reaches the image entrypoint's `su-exec openbao` line, and from OpenBao 2.6.0
+// the image's default user is uid 100 — which cannot write the 0600,
+// host-uid-owned bind-mounted .credentials file (ADR-119).
+func TestGenerate_OpenBaoProdMode_SeedSecretsRunsAsRoot(t *testing.T) {
+	headers := []config.SecretsHeaderInjection{
+		{SecretPath: "app/api-key", SecretKey: "value", Header: "X-API-Key"},
+	}
+	cfg := prodSecretsConfig()
+	cfg.Secrets.Inject.Headers = headers
+	compose := renderCompose(t, cfg)
+
+	seedIdx := bytes.Index(compose, []byte("\n  seed-secrets:\n"))
+	if seedIdx < 0 {
+		t.Fatalf("seed-secrets service missing from prod compose\ncompose:\n%s", compose)
+	}
+	// Scope the assertion to the seed-secrets block so that openbao-init's own
+	// `user: "0:0"` cannot satisfy it.
+	block := compose[seedIdx+1:]
+	if next := bytes.Index(block, []byte("\n\n  ")); next >= 0 {
+		block = block[:next]
+	}
+	if !bytes.Contains(block, []byte(`user: "0:0"`)) {
+		t.Errorf("seed-secrets must run as root so the .credentials write-back survives the uid-100 image\nseed-secrets block:\n%s", block)
 	}
 }
 
@@ -2372,11 +2448,16 @@ func TestGenerate_OpenBaoConfigHCL_GeneratedForProd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("expected openbao/config.hcl to exist: %v", err)
 	}
-	if !bytes.Contains(data, []byte(`storage "file"`)) {
-		t.Errorf("openbao/config.hcl missing file storage backend: %s", data)
+	// pebbledb, not file: OpenBao 2.7.0 removed the `file` backend and a server
+	// started against it exits with "unknown storage type file" (ADR-119).
+	if !bytes.Contains(data, []byte(`storage "pebbledb"`)) {
+		t.Errorf("openbao/config.hcl missing pebbledb storage backend: %s", data)
 	}
-	if !bytes.Contains(data, []byte("/openbao/file")) {
-		t.Errorf("openbao/config.hcl missing /openbao/file path: %s", data)
+	if !bytes.Contains(data, []byte(`path = "/openbao/data"`)) {
+		t.Errorf("openbao/config.hcl missing /openbao/data storage path: %s", data)
+	}
+	if bytes.Contains(data, []byte(`storage "file"`)) {
+		t.Errorf("openbao/config.hcl still declares the removed file storage backend: %s", data)
 	}
 	if !bytes.Contains(data, []byte(`listener "tcp"`)) {
 		t.Errorf("openbao/config.hcl missing tcp listener: %s", data)
@@ -2393,14 +2474,87 @@ func TestGenerate_OpenBaoConfigHCL_GeneratedForProd(t *testing.T) {
 	}
 }
 
+// TestGenerate_OpenBaoMigrateHCL_GeneratedForProd asserts the content of the
+// generated migrate.hcl — both stanzas, in the direction the upgrade needs.
+// Reversing them would copy an empty pebbledb store over the legacy data.
+func TestGenerate_OpenBaoMigrateHCL_GeneratedForProd(t *testing.T) {
+	cfg := prodSecretsConfig()
+	_, outputDir := renderComposeAndDir(t, cfg)
+
+	data, err := os.ReadFile(filepath.Join(outputDir, "openbao", "migrate.hcl"))
+	if err != nil {
+		t.Fatalf("expected openbao/migrate.hcl to exist: %v", err)
+	}
+	for _, want := range []string{
+		`storage_source "file"`,
+		`path = "/openbao/file"`,
+		`storage_destination "pebbledb"`,
+		`path = "/openbao/data"`,
+	} {
+		if !bytes.Contains(data, []byte(want)) {
+			t.Errorf("openbao/migrate.hcl missing %q: %s", want, data)
+		}
+	}
+	if bytes.Index(data, []byte(`storage_source "file"`)) > bytes.Index(data, []byte(`storage_destination "pebbledb"`)) {
+		t.Errorf("openbao/migrate.hcl declares the destination before the source: %s", data)
+	}
+}
+
+// TestGenerate_OpenBaoInitScript_GeneratedForProd asserts the content and mode
+// of the generated openbao/init.sh. The marker guard, the ambiguous-state
+// bail-out and the chown-by-name are each a decision recorded in ADR-119, not
+// incidental shell.
+func TestGenerate_OpenBaoInitScript_GeneratedForProd(t *testing.T) {
+	cfg := prodSecretsConfig()
+	_, outputDir := renderComposeAndDir(t, cfg)
+
+	initPath := filepath.Join(outputDir, "openbao", "init.sh")
+	info, err := os.Stat(initPath)
+	if err != nil {
+		t.Fatalf("expected openbao/init.sh to exist: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o750 {
+		t.Errorf("openbao/init.sh mode = %o, want 750", got)
+	}
+
+	data, err := os.ReadFile(initPath)
+	if err != nil {
+		t.Fatalf("reading openbao/init.sh: %v", err)
+	}
+	for _, want := range []string{
+		"set -eu",
+		".vibewarden-storage-migrated",
+		"bao operator migrate -config=/openbao/migrate.hcl",
+		"chown -R openbao:openbao",
+		"exit 1",
+	} {
+		if !bytes.Contains(data, []byte(want)) {
+			t.Errorf("openbao/init.sh missing %q: %s", want, data)
+		}
+	}
+	// Third-party image: its uid is not VibeWarden's to pin numerically.
+	if bytes.Contains(data, []byte("100:1000")) {
+		t.Errorf("openbao/init.sh chowns by numeric uid; use the openbao:openbao name: %s", data)
+	}
+}
+
 func TestGenerate_OpenBaoConfigHCL_NotGeneratedForDev(t *testing.T) {
 	cfg := secretsConfig(true, "openbao", nil, nil)
 	cfg.Profile = "dev"
-	_, outputDir := renderComposeAndDir(t, cfg)
+	compose, outputDir := renderComposeAndDir(t, cfg)
 
-	hclPath := filepath.Join(outputDir, "openbao", "config.hcl")
-	if _, err := os.Stat(hclPath); err == nil {
-		t.Error("openbao/config.hcl must not be generated in dev mode")
+	for _, name := range []string{"config.hcl", "migrate.hcl", "init.sh"} {
+		if _, err := os.Stat(filepath.Join(outputDir, "openbao", name)); err == nil {
+			t.Errorf("openbao/%s must not be generated in dev mode", name)
+		}
+	}
+	// The dev profile runs OpenBao in in-memory dev mode, so there is no
+	// storage volume to prepare and no init service to prepare it.
+	if bytes.Contains(compose, []byte("openbao-init:")) {
+		t.Errorf("openbao-init service must not appear in dev mode\ncompose:\n%s", compose)
+	}
+	if bytes.Contains(compose, []byte("openbao-store:")) {
+		t.Errorf("openbao-store volume must not appear in dev mode\ncompose:\n%s", compose)
 	}
 }
 
@@ -2410,9 +2564,10 @@ func TestGenerate_OpenBaoConfigHCL_NotGeneratedWhenSecretsDisabled(t *testing.T)
 	cfg.Secrets.Enabled = false
 	_, outputDir := renderComposeAndDir(t, cfg)
 
-	hclPath := filepath.Join(outputDir, "openbao", "config.hcl")
-	if _, err := os.Stat(hclPath); err == nil {
-		t.Error("openbao/config.hcl must not be generated when secrets.enabled is false")
+	for _, name := range []string{"config.hcl", "migrate.hcl", "init.sh"} {
+		if _, err := os.Stat(filepath.Join(outputDir, "openbao", name)); err == nil {
+			t.Errorf("openbao/%s must not be generated when secrets.enabled is false", name)
+		}
 	}
 }
 

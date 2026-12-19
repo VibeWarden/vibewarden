@@ -185,17 +185,13 @@ services:
   # storage backend and Shamir unseal keys (see docs/secret-management.md).
   # --------------------------------------------------------------------------
   openbao:
-    # Held on the 2.5.x line, deliberately (#1291, reaffirmed #1505): from
-    # 2.6.0 the openbao image runs as the non-root "openbao" user (uid 100,
-    # against root in 2.5.5), which breaks seed-secrets writing back to the
-    # owner-only bind-mounted .credentials file in generated bundles. 2.6.0
-    # also deprecates the `file` storage backend the prod profile uses, for
-    # removal in 2.7.0. The 2.6.x move needs its own verified upgrade, not a
-    # version-sync commit; a Dependabot ignore rule in .github/dependabot.yml
-    # stops it reopening weekly.
+    # The 2.5.x hold from #1291/#1505 was lifted in #1655 (ADR-119): the
+    # generated prod profile moved off the `file` storage backend that 2.7.0
+    # removed, and its seed-secrets service pins user "0:0" so the
+    # .credentials write-back survives the image's uid-100 default.
     # Kept in sync with internal/config/templates/docker-compose.yml.tmpl
     # (enforced by TestTemplateImagePins_MatchDevCompose).
-    image: quay.io/openbao/openbao:2.5.5
+    image: quay.io/openbao/openbao:2.7.4
     container_name: vibewarden-openbao
     cap_add:
       - IPC_LOCK

@@ -21,6 +21,9 @@ name: {{ .ComposeProjectName }}
 {{- end }}
 {{- if .Secrets.UsesOpenBao }}
 #   openbao     — OpenBao secret store
+{{- if .IsProdProfile }}
+#   openbao-init — One-shot container that prepares the OpenBao storage volume
+{{- end }}
 {{- end }}
 {{- if and .Secrets.UsesOpenBao (or (len .Secrets.Inject.Headers) (len .Secrets.Inject.Env)) }}
 #   seed-secrets — One-shot container that seeds demo secrets into OpenBao
@@ -275,21 +278,53 @@ services:
 {{- end }}
 {{- if .Secrets.UsesOpenBao }}
 
+{{- if .IsProdProfile }}
+
+  # One-shot: hand the pebbledb store to the openbao user and, on a stack
+  # created before the 2.7.4 upgrade, migrate the old `file`-backend data into
+  # it. Exits before openbao starts — `bao operator migrate` is an offline
+  # operation (VibeWarden ADR-119).
+  #
+  # Reuses the openbao image, so there is no second image to pull and the
+  # version stays pinned together with it. A no-op on a fresh store except for
+  # the chown, which /openbao/data needs because that path is absent from the
+  # image and Docker therefore creates the volume root-owned.
+  #
+  # `command: []` is load-bearing: without it the image's CMD
+  # ["server", "-dev", "-dev-no-store-token"] is appended to the script's
+  # argument list.
+  openbao-init:
+    # Must match the openbao service pin below.
+    image: quay.io/openbao/openbao:2.7.4
+    user: "0:0"
+    entrypoint: ["/bin/sh", "/openbao/init.sh"]
+    command: []
+    volumes:
+      - openbao-data:/openbao/file
+      - openbao-store:/openbao/data
+      - ./openbao/init.sh:/openbao/init.sh:ro
+      - ./openbao/migrate.hcl:/openbao/migrate.hcl:ro
+    networks:
+      - {{ .InternalNetworkName }}
+    restart: "no"
+{{- end }}
+
   openbao:
-    # Held on the 2.5.x line, deliberately (#1291, reaffirmed #1505): from
-    # 2.6.0 the openbao image runs as the non-root "openbao" user, which
-    # breaks seed-secrets writing back to the owner-only bind-mounted
-    # .credentials file. 2.6.0 also deprecates the `file` storage backend
-    # this prod profile uses, for removal in 2.7.0.
-    image: quay.io/openbao/openbao:2.5.5
+    image: quay.io/openbao/openbao:2.7.4
     restart: unless-stopped
     cap_add:
       - IPC_LOCK
 {{- if .IsProdProfile }}
     command: ["server", "-config=/openbao/config/config.hcl"]
     volumes:
-      - openbao-data:/openbao/file
+      # pebbledb, not the removed `file` backend (ADR-119). The legacy
+      # openbao-data volume is deliberately left in place: on an upgraded stack
+      # it is the only copy of the pre-migration data.
+      - openbao-store:/openbao/data
       - ./openbao/config.hcl:/openbao/config/config.hcl:ro
+    depends_on:
+      openbao-init:
+        condition: service_completed_successfully
 {{- else }}
     env_file:
       - ./.credentials
@@ -312,7 +347,13 @@ services:
 
   seed-secrets:
     # Must match the openbao service pin above.
-    image: quay.io/openbao/openbao:2.5.5
+    image: quay.io/openbao/openbao:2.7.4
+    # From 2.6.0 the image's default user is uid 100. This service overrides the
+    # entrypoint with `sh`, so it never reaches the entrypoint's `su-exec
+    # openbao` line and the container user is what runs the script — it must
+    # stay root to write the generated root token and unseal key back into the
+    # 0600, host-uid-owned bind-mounted .credentials file (ADR-119).
+    user: "0:0"
     env_file:
       - ./.credentials
     environment:
@@ -548,6 +589,12 @@ volumes:
   valkey-data:
 {{- end }}
 {{- if and .Secrets.UsesOpenBao .IsProdProfile }}
+  # Live secret storage (pebbledb, ADR-119).
+  openbao-store:
+  # Legacy `file`-backend storage. Still declared and still mounted into
+  # openbao-init, because on a stack created before the OpenBao 2.7.4 upgrade
+  # it holds the only copy of the pre-migration secrets. Empty on a fresh
+  # stack, where it can safely be removed once the stack is running.
   openbao-data:
 {{- end }}
   # Observability volumes — inert until `vibew obs up` activates the
