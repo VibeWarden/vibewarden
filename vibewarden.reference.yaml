@@ -680,8 +680,10 @@ rate_limit:
   # Backing store for rate limit state.
   # "memory" (default) — per-process token bucket. No external dependencies.
   #                      Resets on restart. Suitable for single-instance deployments.
-  # "redis"            — Redis-backed distributed token bucket. Shared state
-  #                      across restarts and multiple instances. Requires a Redis server.
+  # "redis"            — RESP-backed distributed token bucket. Shared state
+  #                      across restarts and multiple instances. Requires a
+  #                      RESP server (Redis, Valkey, or a compatible managed
+  #                      service). The generated compose stack runs Valkey.
   store: memory
 
   # Redis store configuration. Only used when store is "redis".

@@ -25,7 +25,11 @@ VibeWarden supports two backing stores, selected by `rate_limit.store`:
 | Store      | State scope           | Restarts       | Multi-instance |
 |------------|-----------------------|----------------|----------------|
 | `memory`   | Per-process           | Resets counters | Not shared     |
-| `redis`    | Redis server          | Preserved       | Shared         |
+| `redis`    | RESP server           | Preserved       | Shared         |
+
+The `redis` store speaks the RESP protocol, so it works against Redis, Valkey and
+any RESP-compatible managed service. The store name and the `rate_limit.redis.*`
+config keys name the protocol, not the vendor.
 
 ---
 
@@ -91,11 +95,22 @@ rate_limit:
     burst: 200
 ```
 
-**Local Redis via Docker Compose:**
+**Local store via Docker Compose:**
 
 When `rate_limit.store` is `redis` and no `rate_limit.redis.url` is set,
 `vibew wrap` adds a `redis` service to the generated `docker-compose.yml`
 automatically. No manual configuration is needed for local dev.
+
+That service runs **`valkey/valkey:9-alpine`**, not Redis. Valkey is the Linux
+Foundation fork of Redis 7.2.4 under BSD-3-Clause, it is RESP-compatible, and it
+is a third of the size of `redis:8-alpine`. Redis 7.4 and later are licensed
+RSALv2 / SSPLv1 (Redis 8 adds AGPLv3), none of which is on VibeWarden's approved
+license list. The service name, the `redis` compose profile and the
+`rate_limit.redis.*` keys all keep the `redis` name so that existing stacks and
+configs keep working. The data volume is the one exception: it is now
+`valkey-data`, because Valkey 9 cannot read the RDB file Redis 7 wrote and would
+crash-loop on the old `redis-data` volume. See ADR-113 §3 and
+[Upgrading](upgrading.md).
 
 ---
 

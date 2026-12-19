@@ -12,15 +12,20 @@ import (
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
 
-// startRedisContainer starts a Redis container and returns the *redis.Options
+// startRedisContainer starts a Valkey container and returns the *redis.Options
 // to connect to it. The container is terminated when the test ends.
+//
+// The image is Valkey, matching the compose stacks (ADR-113 §3, issue #1497).
+// The testcontainers redis module drives it unchanged: Valkey exposes 6379 and
+// logs "* Ready to accept connections tcp", which satisfies both of the
+// module's wait strategies.
 func startRedisContainer(t *testing.T) *redis.Options {
 	t.Helper()
 	ctx := context.Background()
 
-	ctr, err := tcredis.Run(ctx, "redis:7-alpine")
+	ctr, err := tcredis.Run(ctx, "valkey/valkey:9-alpine")
 	if err != nil {
-		t.Fatalf("failed to start Redis container: %v", err)
+		t.Fatalf("failed to start Valkey container: %v", err)
 	}
 	t.Cleanup(func() {
 		if err := ctr.Terminate(ctx); err != nil {

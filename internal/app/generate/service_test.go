@@ -876,11 +876,20 @@ func TestGenerate_RedisService_StoreRedis(t *testing.T) {
 	if !bytes.Contains(compose, []byte("redis:")) {
 		t.Error("expected 'redis:' service when rate_limit.store is redis")
 	}
-	if !bytes.Contains(compose, []byte("redis:7-alpine")) {
-		t.Error("expected redis:7-alpine image")
+	if !bytes.Contains(compose, []byte("image: valkey/valkey:9-alpine")) {
+		t.Error("expected valkey/valkey:9-alpine image")
 	}
-	if !bytes.Contains(compose, []byte("redis-data:")) {
-		t.Error("expected redis-data volume")
+	if !bytes.Contains(compose, []byte(`command: ["valkey-server", "--appendonly", "yes"]`)) {
+		t.Error("expected valkey-server command")
+	}
+	if !bytes.Contains(compose, []byte(`test: ["CMD", "valkey-cli", "ping"]`)) {
+		t.Error("expected valkey-cli healthcheck")
+	}
+	if !bytes.Contains(compose, []byte("valkey-data:")) {
+		t.Error("expected valkey-data volume")
+	}
+	if bytes.Contains(compose, []byte("redis-data:")) {
+		t.Error("redis-data volume must not be reused: Valkey 9 cannot read an RDB written by Redis 7")
 	}
 	if !bytes.Contains(compose, []byte("VIBEWARDEN_RATE_LIMIT_REDIS_ADDRESS=redis:6379")) {
 		t.Error("expected VIBEWARDEN_RATE_LIMIT_REDIS_ADDRESS env var in vibewarden service")
@@ -927,8 +936,8 @@ func TestGenerate_RedisVolume_InVolumesSection(t *testing.T) {
 	if !bytes.Contains(compose, []byte("volumes:")) {
 		t.Error("expected volumes section when redis is enabled")
 	}
-	if !bytes.Contains(compose, []byte("  redis-data:")) {
-		t.Error("expected redis-data volume in volumes section")
+	if !bytes.Contains(compose, []byte("  valkey-data:")) {
+		t.Error("expected valkey-data volume in volumes section")
 	}
 }
 

@@ -100,7 +100,7 @@ func TestGenerate_Integration_ExternalPostgres(t *testing.T) {
 }
 
 // TestGenerate_Integration_ExternalRedis verifies that the docker-compose
-// template omits the local redis container and redis-data volume when
+// template omits the local redis container and valkey-data volume when
 // rate_limit.redis.url is set to an external Redis URL. When no external URL
 // is set the local container is included as before.
 func TestGenerate_Integration_ExternalRedis(t *testing.T) {
@@ -120,8 +120,8 @@ func TestGenerate_Integration_ExternalRedis(t *testing.T) {
 			redisURL: "",
 			wantSubstrings: []string{
 				"redis:",
-				"image: redis:7-alpine",
-				"redis-data:",
+				"image: valkey/valkey:9-alpine",
+				"valkey-data:",
 				"VIBEWARDEN_RATE_LIMIT_REDIS_ADDRESS=redis:6379",
 				"condition: service_healthy",
 			},
@@ -136,8 +136,8 @@ func TestGenerate_Integration_ExternalRedis(t *testing.T) {
 				"VIBEWARDEN_RATE_LIMIT_REDIS_URL=" + externalRedisURL,
 			},
 			wantAbsent: []string{
-				"image: redis:7-alpine",
-				"redis-data:",
+				"image: valkey/valkey:9-alpine",
+				"valkey-data:",
 				"VIBEWARDEN_RATE_LIMIT_REDIS_ADDRESS=redis:6379",
 			},
 		},
