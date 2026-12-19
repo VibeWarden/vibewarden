@@ -409,7 +409,7 @@ behaviours. No config change is required for either.
 
 ---
 
-### WebSocket upgrades: no 30-second cut-off, `401` instead of `302` (unreleased)
+### WebSocket upgrades: no 30-second cut-off, `401` instead of `302` (v0.25.0)
 
 Three behaviour changes on the WebSocket upgrade path. No config change is
 required; one of them may let you remove a workaround.
@@ -433,7 +433,7 @@ See [WebSockets and streaming](websockets.md) and ADR-118.
 
 ---
 
-### The sidecar image runs as uid 10001, not root (unreleased)
+### The sidecar image runs as uid 10001, not root (v0.25.0)
 
 `ghcr.io/vibewarden/vibewarden` used to run its entrypoint as root. It now runs
 as uid/gid `10001:10001` (account `vibewarden`). Verify with:
@@ -507,7 +507,7 @@ Other consequences:
 
 ---
 
-### Rate-limit store container is now Valkey (unreleased)
+### Rate-limit store container is now Valkey (v0.25.0)
 
 Only affects projects with `rate_limit.store: redis` and no
 `rate_limit.redis.url` — that is, the ones whose generated stack runs a local
@@ -563,7 +563,7 @@ RESP, and no local container is generated in that case.
 
 ---
 
-### Observability stack: OTel Collector 0.167 (unreleased)
+### Observability stack: OTel Collector 0.167 (v0.25.0)
 
 The generated compose file now pins
 `otel/opentelemetry-collector-contrib:0.167.0` (was 0.123.0). This only affects
