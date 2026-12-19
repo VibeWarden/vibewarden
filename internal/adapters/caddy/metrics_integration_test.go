@@ -19,9 +19,13 @@ import (
 )
 
 // newTestMetricsServer creates an OTelAdapter-backed internal metrics server for
-// use in integration tests. It returns the started server; callers are responsible
-// for stopping it.
-func newTestMetricsServer(t *testing.T) *metricsadapter.Server {
+// use in integration tests. It returns the started server and the collector
+// behind it; callers are responsible for stopping the server.
+//
+// The collector is returned because the OTel exporter is lazy: a series only
+// appears in the scrape once it has been recorded at least once. There is no
+// equivalent of client_golang's always-present Go runtime collectors.
+func newTestMetricsServer(t *testing.T) (*metricsadapter.Server, *metricsadapter.OTelAdapter) {
 	t.Helper()
 	provider, err := oteladapter.NewTestProvider(context.Background())
 	if err != nil {
@@ -43,7 +47,7 @@ func newTestMetricsServer(t *testing.T) *metricsadapter.Server {
 		defer cancel()
 		_ = srv.Stop(ctx)
 	})
-	return srv
+	return srv, adapter
 }
 
 // TestAdapter_Integration_MetricsEndpoint starts Caddy with the metrics endpoint
@@ -56,8 +60,10 @@ func TestAdapter_Integration_MetricsEndpoint(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	// Start the internal metrics server backed by OTelAdapter.
-	metricsSrv := newTestMetricsServer(t)
+	// Start the internal metrics server backed by OTelAdapter, and record one
+	// VibeWarden metric so the exporter has a series to emit.
+	metricsSrv, collector := newTestMetricsServer(t)
+	collector.IncRequestTotal(http.MethodGet, "200", "/")
 
 	listenPort := findFreePort(t)
 	listenAddr := fmt.Sprintf("127.0.0.1:%d", listenPort)
@@ -105,16 +111,19 @@ func TestAdapter_Integration_MetricsEndpoint(t *testing.T) {
 
 	bodyStr := string(body)
 
-	// Verify Prometheus text format markers.
-	// Go runtime and process metrics are always present regardless of request count.
-	if !strings.Contains(bodyStr, "go_goroutines") {
-		t.Error("metrics response does not contain go_goroutines")
+	// Verify Prometheus text format markers. The OTel exporter always emits
+	// target_info with the HELP/TYPE preamble; it has no equivalent of
+	// client_golang's Go runtime collectors, so there is no go_goroutines here.
+	for _, marker := range []string{"# HELP", "# TYPE", "target_info"} {
+		if !strings.Contains(bodyStr, marker) {
+			t.Errorf("metrics response does not contain %q", marker)
+		}
 	}
 
-	// VibeWarden metric type/help lines are present even when counters are zero
-	// because they are registered in the Prometheus registry at startup.
+	// The VibeWarden series recorded above must be exported. A series only
+	// appears once it has been recorded: the exporter is lazy.
 	if !strings.Contains(bodyStr, "vibewarden_") {
-		t.Error("metrics response does not contain any vibewarden_ prefixed metrics")
+		t.Errorf("metrics response does not contain any vibewarden_ prefixed metrics; body:\n%s", bodyStr)
 	}
 
 	cancel()
@@ -138,7 +147,7 @@ func TestAdapter_Integration_MetricsEndpoint_BypassesUpstream(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	metricsSrv := newTestMetricsServer(t)
+	metricsSrv, _ := newTestMetricsServer(t)
 
 	listenPort := findFreePort(t)
 	listenAddr := fmt.Sprintf("127.0.0.1:%d", listenPort)

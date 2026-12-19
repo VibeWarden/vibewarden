@@ -100,7 +100,15 @@ check-authui-js: ## Run the built-in auth UI page-script tests (requires Node >=
 # Run integration tests (requires Docker running).
 # These are gated behind //go:build integration and test multi-app routing,
 # bundle generation, and the observability lifecycle.
+#
+# The in-process group runs first: it needs no Docker and boots embedded Caddy
+# directly (real reverse_proxy, real handler chain, real handshakes). It was
+# added to this target in #1521 — before that the target only ran
+# ./test/integration/, so every integration-tagged test co-located with the
+# Caddy adapter had never executed.
 integration: ## Run integration tests (requires Docker)
+	@echo "==> Running in-process integration tests (internal/adapters/caddy)..."
+	go test -race -tags integration ./internal/adapters/caddy/ -timeout 300s
 	@echo "==> Building VibeWarden image for integration tests (vibewarden:local-test)..."
 	docker build --tag vibewarden:local-test .
 	@echo "==> Running integration tests..."

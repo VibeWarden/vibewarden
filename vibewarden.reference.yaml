@@ -1339,6 +1339,10 @@ deploy:
 resilience:
   # Maximum time to wait for the upstream application to respond.
   # A value of "0" or "" disables the timeout (no limit — not recommended).
+  # Not applied to protocol-upgrade requests (WebSockets): the handler stays
+  # blocked in the tunnel for the life of the connection, so a deadline here
+  # would tear every WebSocket down. It still bounds long-lived SSE streams —
+  # see docs/websockets.md.
   # Go duration string. Default: "30s"
   timeout: "30s"
 
@@ -1360,6 +1364,8 @@ resilience:
 
   # Retry with exponential backoff — retry idempotent upstream requests on
   # transient errors before returning an error to the client.
+  # Never applied to protocol-upgrade requests (WebSockets): a handshake cannot
+  # be replayed, and buffering the response would break the upgrade.
   retry:
     # Enable the retry middleware. Default: false
     enabled: false
