@@ -563,6 +563,71 @@ RESP, and no local container is generated in that case.
 
 ---
 
+### OpenBao storage backend: `file` → `pebbledb` (v0.26.0)
+
+Only affects projects with `secrets.store: openbao` **and** `profile: prod` —
+that is, the ones whose generated stack runs OpenBao in server mode with a
+persistent volume. Dev-profile stacks run OpenBao in in-memory dev mode and are
+unaffected beyond the image tag.
+
+The generated stack moves from `quay.io/openbao/openbao:2.5.5` to `2.7.4`.
+**OpenBao 2.7.0 removed the `file` storage backend that the prod profile
+declared**; a 2.7.x server started against the old `openbao/config.hcl` exits
+with `unknown storage type file`. The generated config now declares
+`storage "pebbledb"`, the non-HA durable backend upstream shipped in the same
+change.
+
+Regenerate (`vibew generate`, or `vibew bundle` for a deployed stack) and
+restart. Your secrets are migrated for you: the regenerated stack adds a
+one-shot `openbao-init` service that runs `bao operator migrate` exactly once,
+copying every key from the old volume into the new one, and `openbao` is held
+behind `condition: service_completed_successfully` so the server never starts on
+a half-migrated store. The copy happens below the encryption barrier, so **your
+existing unseal key and root token stay valid** — nothing in `.credentials`
+changes.
+
+```bash
+vibew generate
+docker compose up -d
+docker compose logs openbao-init   # "All of the keys have been migrated."
+```
+
+Two volumes are involved afterwards. `openbao-store` holds the live pebbledb
+database. The old `openbao-data` volume is **kept, not deleted**: after the
+migration it is your only copy of the pre-migration data, so it is the rollback
+path. Leave it in place until you have confirmed `vibew secret get` works, then
+remove it if you want the space back:
+
+```bash
+docker volume rm <project>_openbao-data
+```
+
+On a fresh stack `openbao-data` is created empty and can be removed right away.
+
+!!! warning "Do not skip this release on the way to OpenBao 2.8.x"
+    `file` survives in 2.7.x only as a `bao operator migrate` *source*, and that
+    goes too in 2.8.0. A stack that stays on 2.5.5 until the generated pin
+    reaches 2.8.x cannot migrate its data at all, and no VibeWarden release can
+    recover it. Upgrade through this release.
+
+If `openbao-init` exits with `found both legacy file-backend data … and an
+initialized pebbledb store`, it has refused to overwrite a live store with
+stale keys — that happens if a pebbledb store was initialized before the
+migration ran. Decide which copy is the real one: to keep the new store,
+`docker run --rm -v <project>_openbao-store:/d alpine touch
+/d/.vibewarden-storage-migrated`; to discard it and migrate the old data,
+`docker volume rm <project>_openbao-store` and start again.
+
+One more change in the same release: the generated `seed-secrets` service now
+pins `user: "0:0"`. From OpenBao 2.6.0 the image's default user is uid 100, and
+that service overrides the entrypoint with `sh`, so it never reaches the
+entrypoint's own `su-exec openbao` line — as uid 100 it could not write the
+generated root token and unseal key back into the owner-only `.credentials`
+file. It is a one-shot init container on localhost; the long-running `openbao`
+server runs as uid 100 either way, as it always has.
+
+---
+
 ### Observability stack: OTel Collector 0.167 (v0.25.0)
 
 The generated compose file now pins

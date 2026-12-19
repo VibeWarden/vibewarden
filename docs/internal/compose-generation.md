@@ -46,7 +46,9 @@ When both are set, `app.build` takes precedence (dev mode first).
 When plugins like `secrets` (OpenBao) or `rate-limiting` with Redis backend are enabled,
 the `docker-compose.yml.tmpl` template conditionally includes:
 - **OpenBao** when `secrets.enabled: true` AND `secrets.store: openbao`
-  (`store: builtin` or unset → no OpenBao container, no `openbao/config.hcl`, no `seed-secrets.sh`)
+  (`store: builtin` or unset → no OpenBao container, no `openbao/` directory, no `seed-secrets.sh`)
+- **openbao-init** (one-shot, root) alongside it on the prod profile only: it prepares the
+  `openbao-store` volume and runs the one-time `file` → `pebbledb` migration (ADR-119)
 - **Redis** when `rate_limit.store: redis`
 
 #### Helper functions
@@ -58,7 +60,8 @@ func NeedsOpenBao(cfg *config.Config) bool { return cfg.Secrets.Enabled }
 // NeedsRedis returns true if the config requires a Redis service.
 func NeedsRedis(cfg *config.Config) bool { return cfg.RateLimit.Store == "redis" }
 
-// NeedsOpenBaoConfig returns true if openbao/config.hcl should be written.
+// NeedsOpenBaoConfig gates the whole openbao/ directory: config.hcl,
+// migrate.hcl and init.sh (ADR-119).
 // Requires UsesOpenBao() (enabled AND store=="openbao") AND profile=="prod".
 func NeedsOpenBaoConfig(cfg *config.Config) bool {
     return cfg.Secrets.UsesOpenBao() && cfg.Profile == "prod"
@@ -86,6 +89,10 @@ These helpers are registered as template `FuncMap` entries in the template adapt
 - `seed-secrets` (with `service_completed_successfully`) when inject entries exist and store is openbao
 - `openbao` (with `service_healthy`) when store is openbao but no inject entries
 - `redis` (with `service_healthy`) when rate_limit.store is redis
+
+`openbao` itself depends on `openbao-init` (with `service_completed_successfully`) on the
+prod profile: `bao operator migrate` is an offline operation and the server must not start
+on a half-migrated or root-owned store.
 
 ---
 

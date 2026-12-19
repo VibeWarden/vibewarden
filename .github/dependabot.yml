@@ -153,7 +153,9 @@ updates:
     #
     # The `redis` major-version rule that ADR-113 §3 added is gone: the rate
     # limit store is now valkey/valkey (#1497), which is watched with no
-    # exemption.
+    # exemption. The two `openbao` rules (#1291, #1505) are gone as well: the
+    # hold was lifted in #1655 (ADR-119), so OpenBao minors and majors flow
+    # again and the next break surfaces as a PR rather than as a silent hold.
     ignore:
       # postgres 17 -> 18 changes the catalog version, so an existing
       # kratos-db volume refuses to start, and PG18's checksum-enabled initdb
@@ -161,24 +163,6 @@ updates:
       # migration path, or at PG17 EOL (November 2029).
       - dependency-name: "postgres"
         update-types:
-          - version-update:semver-major
-      # openbao 2.5 -> 2.6 is a minor that changes the image user to non-root
-      # (uid 100), which breaks seed-secrets writing back to the owner-only
-      # bind-mounted .credentials file, and deprecates the `file` storage
-      # backend the prod profile uses. Held on 2.5.x by #1291 and reaffirmed by
-      # #1505; minor updates are ignored as well as majors because the break is
-      # on the minor. Patch releases within 2.5.x keep flowing. Drop this rule
-      # with the verified 2.6.x upgrade.
-      - dependency-name: "quay.io/openbao/openbao"
-        update-types:
-          - version-update:semver-minor
-          - version-update:semver-major
-      # Same image, same hold. Dependabot reports the quay.io pin without its
-      # registry host, so the rule above did not match and #1557 proposed
-      # 2.7.1 anyway. Keep both names until the hold is lifted.
-      - dependency-name: "openbao/openbao"
-        update-types:
-          - version-update:semver-minor
           - version-update:semver-major
 
   # GitHub Actions — keep CI actions pinned to latest.

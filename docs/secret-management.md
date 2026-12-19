@@ -713,11 +713,47 @@ bao write -f auth/approle/role/vibewarden/secret-id
 bao write auth/approle/role/vibewarden/secret-id/destroy secret_id=<old-id>
 ```
 
+### Storage backend
+
+The generated prod-profile stack runs OpenBao on the `pebbledb` backend, in the
+`openbao-store` named volume mounted at `/openbao/data`:
+
+```hcl
+storage "pebbledb" {
+  path = "/openbao/data"
+}
+```
+
+`pebbledb` replaced the `file` backend, which OpenBao removed in 2.7.0. It is
+the durable single-server backend, which is what a local sidecar needs: no
+`node_id`, no cluster address, and no coupling to a second service. If you are
+upgrading a stack created before VibeWarden v0.26.0, see the
+[`file` → `pebbledb` entry in the upgrade guide](upgrading.md) — the migration
+is automatic, and the old volume is kept as your rollback copy.
+
+Because `/openbao/data` does not exist in the OpenBao image, Docker creates that
+volume root-owned and the uid-100 server cannot open it
+(`failed to open database: open /openbao/data/LOCK: permission denied`). The
+generated stack handles this with a one-shot `openbao-init` service that hands
+the volume to the `openbao` user before the server starts. If you write your own
+compose file, keep that step.
+
 ### Backup and restore
 
-OpenBao's Postgres storage backend (`storage "postgresql"`) is backed by a single table. Back it up with your normal Postgres backup process (`pg_dump`).
+Back up the `pebbledb` store by copying the volume while OpenBao is stopped
+(the barrier keeps the contents encrypted at rest, so the copy is only as
+sensitive as your unseal key):
 
-For Raft storage (the other common backend): `bao operator raft snapshot save backup.snap`.
+```bash
+docker compose stop openbao
+docker run --rm -v <project>_openbao-store:/data -v "$PWD":/backup alpine \
+  tar czf /backup/openbao-store.tgz -C /data .
+docker compose start openbao
+```
+
+If you run OpenBao yourself on another backend: the Postgres backend
+(`storage "postgresql"`) is a single table, backed up with your normal `pg_dump`
+process; for Raft, `bao operator raft snapshot save backup.snap`.
 
 ### High availability
 
