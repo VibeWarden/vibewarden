@@ -421,16 +421,43 @@ BSD-3-Clause, is RESP-compatible, and is a third of the size of `redis:8-alpine`
 Redis 7.4 and later are RSALv2 / SSPLv1, with AGPLv3 added in Redis 8, none of
 which is on VibeWarden's approved license list.
 
-Nothing in your config changes. The service name, the `redis` compose profile,
-the `redis-data` volume and every `rate_limit.redis.*` key keep the `redis`
-name, so `rate_limit.redis.address: redis:6379` still resolves and the existing
-volume is reused. The container's own `command` and healthcheck move to
-`valkey-server` and `valkey-cli` (the image symlinks the `redis-*` names too).
+Nothing in your config changes. The service name, the `redis` compose profile
+and every `rate_limit.redis.*` key keep the `redis` name, so
+`rate_limit.redis.address: redis:6379` still resolves. The container's own
+`command` and healthcheck move to `valkey-server` and `valkey-cli` (the image
+symlinks the `redis-*` names too).
 
-The store holds token buckets with a TTL of at most a few minutes, so the AOF
-file written by the old Redis container is irrelevant: counters refill on their
-own after the swap. If you edited the `redis` service by hand, re-apply your
-changes on top of the regenerated file.
+**The data volume is renamed from `redis-data` to `valkey-data`, and that rename
+is load-bearing.** Valkey 9 cannot read the RDB base file that `redis:7-alpine`
+writes under `--appendonly yes`:
+
+```
+# Can't handle RDB format version 12
+# Error reading the RDB base file appendonly.aof.2.base.rdb, AOF loading aborted
+```
+
+On the old volume the container would exit 1, crash-loop under
+`restart: unless-stopped`, never report healthy, and take the whole stack down
+with it through the sidecar's `depends_on: redis: {condition: service_healthy}`.
+Starting on a fresh `valkey-data` volume avoids that entirely, and costs nothing:
+the store holds token buckets with a TTL of at most a few minutes, so there is
+nothing worth carrying over.
+
+Your old `redis-data` volume is left behind, unused. Delete it once the stack is
+up:
+
+```bash
+docker volume rm <project>_redis-data
+```
+
+If you edited the `redis` service by hand, re-apply your changes on top of the
+regenerated file. If you kept a hand-edited compose file that still mounts
+`redis-data`, remove the volume before starting the new image:
+
+```bash
+docker compose rm -sf redis
+docker volume rm <project>_redis-data
+```
 
 Pointing `rate_limit.redis.url` at your own Redis, Upstash, ElastiCache or
 Redis Cloud instance is unaffected — the client is unchanged `go-redis` speaking

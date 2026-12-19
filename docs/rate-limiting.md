@@ -105,9 +105,12 @@ That service runs **`valkey/valkey:9-alpine`**, not Redis. Valkey is the Linux
 Foundation fork of Redis 7.2.4 under BSD-3-Clause, it is RESP-compatible, and it
 is a third of the size of `redis:8-alpine`. Redis 7.4 and later are licensed
 RSALv2 / SSPLv1 (Redis 8 adds AGPLv3), none of which is on VibeWarden's approved
-license list. The service name, the `redis` compose profile, the `redis-data`
-volume and the `rate_limit.redis.*` keys all keep the `redis` name so that
-existing stacks and configs keep working. See ADR-113 §3.
+license list. The service name, the `redis` compose profile and the
+`rate_limit.redis.*` keys all keep the `redis` name so that existing stacks and
+configs keep working. The data volume is the one exception: it is now
+`valkey-data`, because Valkey 9 cannot read the RDB file Redis 7 wrote and would
+crash-loop on the old `redis-data` volume. See ADR-113 §3 and
+[Upgrading](upgrading.md).
 
 ---
 

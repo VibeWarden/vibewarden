@@ -323,15 +323,22 @@ services:
   # is 39.0 MB against Valkey's 21.2 MB because it bundles the query, JSON,
   # TimeSeries and Bloom modules.
   #
-  # The service name, the volume name and the rate_limit.redis.* config keys
-  # stay "redis": they name a RESP endpoint, not a vendor, and renaming any of
-  # them would break existing stacks and orphan the existing volume.
+  # The service name, the profile and the rate_limit.redis.* config keys stay
+  # "redis": they name a RESP endpoint, not a vendor, and renaming the service
+  # would break every stack pointing rate_limit.redis.address at redis:6379.
+  #
+  # The data volume, though, IS renamed to valkey-data. Valkey 9 refuses the
+  # RDB base file that redis:7-alpine writes under --appendonly yes ("Can't
+  # handle RDB format version 12"), exits 1, and crash-loops under
+  # restart: unless-stopped, which keeps the whole stack down through the
+  # sidecar's depends_on: service_healthy. A fresh volume sidesteps that; the
+  # old redis-data volume is orphaned and safe to delete.
   redis:
     image: valkey/valkey:9-alpine
     restart: unless-stopped
     command: ["valkey-server", "--appendonly", "yes"]
     volumes:
-      - redis-data:/data
+      - valkey-data:/data
     networks:
       - {{ .InternalNetworkName }}
     healthcheck:
@@ -504,7 +511,7 @@ volumes:
     # and may trigger ACME rate limits on re-issuance.
 {{- end }}
 {{- if and (eq .RateLimit.Store "redis") (not (.RateLimit.Redis.HasExternalURL)) }}
-  redis-data:
+  valkey-data:
 {{- end }}
 {{- if and .Secrets.UsesOpenBao .IsProdProfile }}
   openbao-data:
