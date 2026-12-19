@@ -12,6 +12,10 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+### Changed
+
+- **chore(deps): batch 2026-12-19 (`jaegertracing/jaeger` 2.6.0 -> 2.20.0; `otel-collector-contrib` held).** The two images on the hand-audited list in `image_pins_test.go` (only in the generated stack, invisible to Dependabot) had not been audited since they were added and were about 18 months behind. Jaeger 2.6.0 runs on Alpine 3.21, which is end of life. The latest release, 2.23.0, was rejected: 2.21 removed `GET /api/services`, `GET /api/services/{service}/operations` and the `GET /api/traces` search endpoint (jaegertracing/jaeger#9260), which the Jaeger data source we provision in Grafana still calls for its health check, service picker and search (grafana/grafana-jaeger-datasource#87, open). 2.20.0 is the last release that keeps them; the template now says so above the pin. Changelog 2.7 to 2.20 read: the breaking changes cover Elasticsearch, Cassandra, Kafka, ClickHouse, remote storage, the removed v1 binaries and the UI's own move to `/api/v3`, none of which reaches the generated service (no `--config`, built-in all-in-one with in-memory storage, OTLP gRPC on 4317 from the collector, UI and query API on 16686). Image config checked against 2.6.0 from the registry manifests: same entrypoint `/cmd/jaeger/jaeger-linux`, same exposed ports, user 10001, still Alpine (3.24.1), so busybox `wget` and `/bin/sh` remain for the `CMD-SHELL` healthcheck. Not run locally (no Docker on the upkeep host). `otel/opentelemetry-collector-contrib` stays at 0.123.0 for now: the contrib `loki` exporter our generated collector config uses was removed in 0.131.0 (open-telemetry/opentelemetry-collector-contrib#41413), so moving it means switching the logs pipeline to Loki's native OTLP endpoint, which changes how log attributes land in Loki and needs a running stack to verify. `docs/upgrading.md` gains a Jaeger 2.20 entry.
+
 ## [v0.24.4] - 2026-12-18
 
 ### Changed

@@ -409,6 +409,20 @@ behaviours. No config change is required for either.
 
 ---
 
+### Observability stack: Jaeger 2.20 (v0.24.5)
+
+The generated compose file now pins `jaegertracing/jaeger:2.20.0` (was 2.6.0,
+whose Alpine 3.21 base is end of life). This only affects projects running the
+`observability` profile. Regenerate to pick it up. Jaeger still starts with its
+built-in all-in-one config (in-memory storage, OTLP on 4317/4318, UI on 16686),
+so traces stored by the old container are dropped on restart, as before.
+
+Do not move Jaeger past 2.20 by hand: 2.21 removed the HTTP endpoints the
+provisioned Grafana Jaeger data source uses for its health check, service list
+and search.
+
+---
+
 ### Observability stack: Prometheus 3.17 (v0.24.4)
 
 The generated compose file now pins `prom/prometheus:v3.17.0`, which fixes an

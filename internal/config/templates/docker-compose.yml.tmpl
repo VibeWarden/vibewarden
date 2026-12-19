@@ -419,7 +419,12 @@ services:
     # so Docker healthcheck is not possible. Dependents use service_started.
 
   jaeger:
-    image: jaegertracing/jaeger:2.6.0
+    # Held at 2.20.x: Jaeger 2.21 removed GET /api/services and the
+    # /api/traces search endpoint (jaegertracing/jaeger#9260), which the
+    # provisioned Grafana Jaeger datasource still calls for its health check,
+    # service picker and search (grafana/grafana-jaeger-datasource#87). Move
+    # past 2.20 only once that datasource speaks /api/v3.
+    image: jaegertracing/jaeger:2.20.0
     profiles:
       - observability
     restart: unless-stopped
