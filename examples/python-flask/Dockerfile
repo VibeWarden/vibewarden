@@ -20,8 +20,14 @@ FROM python:3.15-slim
 
 WORKDIR /app
 
+# The slim Python image ships no non-root account, so create one. The app
+# writes no files and port 5000 is unprivileged, so nothing here needs root.
+RUN useradd --system --no-create-home --uid 10001 app
+
 COPY --from=deps /install /usr/local
 COPY app.py ./
+
+USER app
 
 # The app listens on port 5000 by default.
 EXPOSE 5000

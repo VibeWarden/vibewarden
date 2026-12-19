@@ -32,7 +32,13 @@ FROM alpine:3.25
 
 RUN apk add --no-cache ca-certificates wget
 
+# Run as a non-root user. The app serves an embedded static tree and writes no
+# files, and port 3000 is unprivileged, so nothing here needs root.
+RUN addgroup -S app && adduser -S -G app app
+
 COPY --from=builder /demo-app /demo-app
+
+USER app
 
 # The demo app listens on port 3000 by default.
 EXPOSE 3000

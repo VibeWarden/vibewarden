@@ -27,6 +27,10 @@ WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY index.js package.json ./
 
+# Run as the unprivileged `node` user that the official image already ships
+# (uid 1000). The app writes no files and port 3000 is unprivileged.
+USER node
+
 # The app listens on port 3000 by default.
 EXPOSE 3000
 

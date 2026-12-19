@@ -107,6 +107,29 @@ jobs:
           sarif_file: trivy-fs.sarif
           category: trivy-fs
 
+      # examples/ is excluded from the scan above and was therefore never
+      # scanned at all (#1645). It is scanned here instead of being folded into
+      # the blocking scan on purpose: the examples are demo apps whose
+      # dependencies ship to nobody, so a CVE in Flask or a Next.js transitive
+      # would otherwise block every unrelated PR until the example is bumped.
+      # Findings land in the Security tab under the trivy-fs-examples category.
+      - name: Run Trivy filesystem scan (examples, non-blocking)
+        run: |
+          trivy fs \
+            --severity HIGH,CRITICAL \
+            --format sarif \
+            --output trivy-fs-examples.sarif \
+            --exit-code 0 \
+            --ignorefile .trivyignore \
+            examples
+
+      - name: Upload Trivy examples SARIF to GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: trivy-fs-examples.sarif
+          category: trivy-fs-examples
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
 
