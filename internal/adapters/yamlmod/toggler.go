@@ -13,8 +13,14 @@ import (
 	"github.com/vibewarden/vibewarden/internal/domain/scaffold"
 )
 
-// permConfig is the permission mode for vibewarden.yaml and its temp file.
-// Owner-read/write only to protect any credentials stored in the config.
+// permConfig is the permission mode used when the upserter has to create
+// vibewarden.yaml from scratch. Owner-read/write only, so a file that only
+// vibew has ever touched starts closed.
+//
+// It is a fallback, not a policy: an existing file keeps whatever mode it has
+// (see atomicfile.WriteAtomic). Forcing 0600 on every write used to downgrade
+// the 0644 `vibew init` writes, which left the config unreadable to the
+// non-root sidecar — see ADR-117 §7.
 const permConfig = os.FileMode(0o600)
 
 // Toggler implements ports.FeatureToggler by reading and writing

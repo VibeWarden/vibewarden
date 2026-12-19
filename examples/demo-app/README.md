@@ -42,8 +42,11 @@ Or step by step (from the repo root):
 # Build the VibeWarden image once
 make demo-build
 
-# Generate runtime config files
+# Generate runtime config files.
+# --user makes the generated files land owned by you: the image runs as uid
+# 10001, so without it the write fails on a Linux host.
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   -v "$(pwd)/examples/demo-app:/work" \
   -w /work \
   ghcr.io/vibewarden/vibewarden:latest \
@@ -69,6 +72,7 @@ Or step by step (from the repo root):
 make demo-build
 
 docker run --rm \
+  --user "$(id -u):$(id -g)" \
   -v "$(pwd)/examples/demo-app:/work" \
   -w /work \
   -e VIBEWARDEN_TLS_ENABLED=true \

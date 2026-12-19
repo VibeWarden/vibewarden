@@ -64,9 +64,18 @@ func TestBundleSidecar_CreatesOwnerOnlyDirectory(t *testing.T) {
 	assertDirPerm(t, filepath.Join(outputDir, ".sidecar"))
 }
 
-// TestBundle_MultiSite_CreatesOwnerOnlyDirectories covers the nested
-// sites/<project>/ directory, which is also created via writeFile.
-func TestBundle_MultiSite_CreatesOwnerOnlyDirectories(t *testing.T) {
+// TestBundle_MultiSite_SitesTreeIsTheDocumentedException covers the nested
+// sites/<project>/ directory, the one place where the owner-only default does
+// not apply.
+//
+// The sidecar bind-mounts the whole sites/ tree read-only and enumerates it as
+// uid 10001 (ADR-117), which it can only do if the directories carry the
+// traverse bit. That is safe here and nowhere else in the bundle: the tree
+// holds a per-site vibewarden.yaml (`${ENV}` references, no resolved secrets)
+// and a docker-compose.yml that stays 0600. The credential-bearing files
+// (.env, .credentials) live in the bundle root, which keeps DirPerm.
+// Mode details are asserted in mounted_perms_test.go.
+func TestBundle_MultiSite_SitesTreeIsTheDocumentedException(t *testing.T) {
 	skipOnWindows(t)
 
 	svc := bundleapp.NewService(&fakeExecutor{}, &fakeGenerator{})
@@ -89,8 +98,8 @@ func TestBundle_MultiSite_CreatesOwnerOnlyDirectories(t *testing.T) {
 		t.Fatalf("Bundle() error = %v", err)
 	}
 
-	assertDirPerm(t, filepath.Join(outputDir, "sites"))
-	assertDirPerm(t, filepath.Join(outputDir, "sites", "myproject"))
+	assertMode(t, filepath.Join(outputDir, "sites"), bundleapp.MountedDirPerm)
+	assertMode(t, filepath.Join(outputDir, "sites", "myproject"), bundleapp.MountedDirPerm)
 }
 
 // The <projectRoot>/.vibewarden directory created by input_digest.go is

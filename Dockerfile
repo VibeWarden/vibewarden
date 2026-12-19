@@ -53,8 +53,37 @@ RUN apk upgrade --no-cache \
 # Copy the statically linked binary.
 COPY --from=builder /vibewarden /vibewarden
 
+# Non-root runtime account (ADR-117). uid/gid 10001 is above the conventional
+# host-user range, so it will not silently collide with a host account on a
+# bind mount, and it matches the one explicit choice #1646 made for the
+# examples.
+#
+# /root stays the home directory and keeps holding the cert storage, with only
+# its owner changed. That looks odd and is deliberate: cfg.TLS.StoragePath
+# defaults to /root/.local/share/caddy and existing compose files mount the
+# vibewarden-data volume there. Renaming the path would make an old compose
+# file mount the volume where the new binary no longer writes — certs silently
+# lost on every recreate plus repeated ACME issuance. Do not "tidy" this.
+#
+# ENV HOME is explicit rather than inherited from /etc/passwd: a compose
+# `user: "10001:10001"` override bypasses the passwd lookup, which would leave
+# HOME=/ and make caddy.AppDataDir() fall back to ./caddy — certs written into
+# the rootfs. WORKDIR stays / so that `-v ./vibewarden.yaml:/vibewarden.yaml:ro`
+# keeps resolving via the cwd-relative config search path.
+RUN addgroup -g 10001 -S vibewarden \
+    && adduser -u 10001 -S -G vibewarden -h /root -s /sbin/nologin vibewarden \
+    && mkdir -p /root/.local/share/caddy /root/.config/caddy /.vibewarden \
+    && chown -R 10001:10001 /root /.vibewarden \
+    && chmod 700 /root /root/.local/share/caddy /.vibewarden
+ENV HOME=/root
+
 # VibeWarden listens on 8080 by default.
 EXPOSE 8080
+
+# Numeric, not the account name: `docker inspect --format '{{.Config.User}}'`
+# then reports 10001:10001, and Kubernetes runAsNonRoot can verify it (it
+# cannot resolve names).
+USER 10001:10001
 
 ENTRYPOINT ["/vibewarden"]
 CMD ["serve"]

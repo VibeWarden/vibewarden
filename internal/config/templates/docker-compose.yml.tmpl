@@ -10,6 +10,9 @@ name: {{ .ComposeProjectName }}
 #   app         — Your application
 {{- end }}
 #   vibewarden  — Security sidecar (listens on :{{ .Server.Port }}, forwards to app on :{{ .Upstream.Port }})
+{{- if .TLS.Enabled }}
+#   vibewarden-init — One-shot container that aligns the cert volume's ownership with the sidecar's uid
+{{- end }}
 {{- if and (eq (printf "%s" .Auth.Mode) "kratos") (not .Kratos.External) }}
 #   kratos      — Ory Kratos identity server
 {{- if eq .Database.ExternalURL "" }}
@@ -138,8 +141,12 @@ services:
 {{- if .Egress.IsNetworkIsolationEnabled }}
       - vibewarden-external
 {{- end }}
-{{- if or (and (eq (printf "%s" .Auth.Mode) "kratos") (not .Kratos.External)) .App.Build .App.Image .Secrets.UsesOpenBao (and (eq .RateLimit.Store "redis") (not (.RateLimit.Redis.HasExternalURL))) }}
+{{- if or (and (eq (printf "%s" .Auth.Mode) "kratos") (not .Kratos.External)) .App.Build .App.Image .Secrets.UsesOpenBao (and (eq .RateLimit.Store "redis") (not (.RateLimit.Redis.HasExternalURL))) .TLS.Enabled }}
     depends_on:
+{{- if .TLS.Enabled }}
+      vibewarden-init:
+        condition: service_completed_successfully
+{{- end }}
 {{- if or .App.Build .App.Image }}
       app:
         condition: service_healthy
@@ -159,6 +166,33 @@ services:
       redis:
         condition: service_healthy
 {{- end }}
+{{- end }}
+{{- if .TLS.Enabled }}
+
+  # One-shot: align the cert volume's ownership with the sidecar's uid, then
+  # exit. The sidecar runs as uid 10001 (ADR-117), but a vibewarden-data volume
+  # created by a v0.24.x deployment is owned by root and Docker does not
+  # re-apply the image's ownership to an already-populated volume — so without
+  # this the upgraded sidecar cannot read the certs it issued itself.
+  #
+  # Reuses the sidecar image, so there is no second image to pull and the
+  # version stays pinned together with it. A no-op on a fresh volume.
+  #
+  # `command: []` is load-bearing: without it the image's CMD ["serve"] is
+  # appended to the chown argument list and the container exits non-zero.
+  vibewarden-init:
+    image: {{ .SidecarImage }}
+{{- if .SidecarPullPolicy }}
+    pull_policy: {{ .SidecarPullPolicy }}
+{{- end }}
+    user: "0:0"
+    entrypoint: ["/bin/chown", "-R", "10001:10001", "/data"]
+    command: []
+    volumes:
+      - vibewarden-data:/data
+    networks:
+      - {{ .InternalNetworkName }}
+    restart: "no"
 {{- end }}
 {{- if and (eq (printf "%s" .Auth.Mode) "kratos") (not .Kratos.External) }}
 {{- if eq .Database.ExternalURL "" }}

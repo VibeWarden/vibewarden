@@ -231,3 +231,74 @@ func TestUpsertScalar_NoOpWhenUnchanged(t *testing.T) {
 		t.Errorf("expected empty diff, got %+v", diff)
 	}
 }
+
+// TestUpsertFields_PreservesFileMode is the regression test for the bug that
+// made the non-root sidecar unable to read its own config (ADR-117 §7).
+//
+// `vibew init` writes vibewarden.yaml at 0644. UpsertFields used to write
+// through a tmp file at a hardcoded 0600 and rename it over the original, so
+// the first `vibew add <plugin>` silently narrowed the mode. The file is
+// bind-mounted into the sidecar, which runs as uid 10001 and does not own it,
+// so after that the container could not read its config at all. The failure is
+// invisible on macOS (Docker Desktop remaps bind-mount ownership) and fatal on
+// a Linux host, which is why only a mode assertion catches it.
+func TestUpsertFields_PreservesFileMode(t *testing.T) {
+	tests := []struct {
+		name string
+		mode os.FileMode
+	}{
+		{"0644 as written by vibew init", 0o644},
+		{"0600 locked down by the user", 0o600},
+		{"0640 group-readable", 0o640},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "vibewarden.yaml")
+			if err := os.WriteFile(path, []byte("tls:\n  domain: a\n"), tt.mode); err != nil {
+				t.Fatalf("writing fixture: %v", err)
+			}
+			// WriteFile applies umask; force the exact mode under test.
+			if err := os.Chmod(path, tt.mode); err != nil {
+				t.Fatalf("chmod: %v", err)
+			}
+
+			if _, err := yamlmod.UpsertFields(path, nil, func(root *yaml.Node, b *yamlmod.DiffBuilder) error {
+				yamlmod.UpsertScalar(root, b, "waf", "enabled", "true", "!!bool")
+				return nil
+			}); err != nil {
+				t.Fatalf("UpsertFields: %v", err)
+			}
+
+			info, err := os.Stat(path)
+			if err != nil {
+				t.Fatalf("stat: %v", err)
+			}
+			if got := info.Mode().Perm(); got != tt.mode {
+				t.Errorf("mode after upsert = %o, want %o (an in-place edit must not change the mode)", got, tt.mode)
+			}
+		})
+	}
+}
+
+// TestUpsertFields_NewFileUsesOwnerOnlyMode confirms the fallback for a file
+// vibew creates itself: closed by default, since nothing has declared a wider
+// mode for it yet.
+func TestUpsertFields_NewFileUsesOwnerOnlyMode(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "vibewarden.production.yaml")
+
+	if _, err := yamlmod.UpsertFields(path, nil, func(root *yaml.Node, b *yamlmod.DiffBuilder) error {
+		yamlmod.UpsertScalar(root, b, "tls", "domain", "example.com", "!!str")
+		return nil
+	}); err != nil {
+		t.Fatalf("UpsertFields: %v", err)
+	}
+
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatalf("stat: %v", err)
+	}
+	if got := info.Mode().Perm(); got != 0o600 {
+		t.Errorf("mode of a newly created config = %o, want 0600", got)
+	}
+}

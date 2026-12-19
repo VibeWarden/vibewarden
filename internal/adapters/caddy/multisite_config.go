@@ -120,6 +120,9 @@ func BuildMultiSiteConfig(sites []*site.Site, globalCfg site.GlobalConfig, perSi
 
 	caddyCfg := map[string]any{
 		"apps": apps,
+		// Same reasoning as the single-site path: no autosave, so no plaintext
+		// admin token on disk and no rootfs write (ADR-117 §4).
+		"admin": adminConfigNoPersist(),
 	}
 
 	return caddyCfg, nil

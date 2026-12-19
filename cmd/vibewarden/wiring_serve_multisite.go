@@ -11,7 +11,9 @@ import (
 
 	caddyadapter "github.com/vibewarden/vibewarden/internal/adapters/caddy"
 	fsnotifyadapter "github.com/vibewarden/vibewarden/internal/adapters/fsnotify"
+	fsprobeadapter "github.com/vibewarden/vibewarden/internal/adapters/fsprobe"
 	logadapter "github.com/vibewarden/vibewarden/internal/adapters/log"
+	"github.com/vibewarden/vibewarden/internal/app/preflight"
 	"github.com/vibewarden/vibewarden/internal/app/proxy"
 	reloadsvc "github.com/vibewarden/vibewarden/internal/app/reload"
 	"github.com/vibewarden/vibewarden/internal/config/sites"
@@ -91,6 +93,23 @@ func runServeMultiSite(ctx context.Context, baseDir string, ver string) error {
 	// Step 4: Validate domains.
 	if domErr := registry.ValidateDomains(); domErr != nil {
 		return fmt.Errorf("domain validation failed: %w", domErr)
+	}
+
+	// Step 4b: Check the TLS paths of every healthy site are usable by the uid
+	// we run as, before anything touches ACME. The sidecar image runs as uid
+	// 10001 (ADR-117); all sites share one cert volume, so a volume left
+	// root-owned by an earlier deployment would otherwise fail inside certmagic
+	// after an ACME round trip. Probing per site also covers each site's own
+	// tls.cert_path/key_path under provider: external.
+	preflightSvc := preflight.NewService(
+		fsprobeadapter.New(),
+		caddyadapter.DefaultStorageDir(),
+		logger,
+	)
+	for _, s := range registry.HealthySites() {
+		if err := preflightSvc.CheckTLSPaths(ctx, s.Config()); err != nil {
+			return fmt.Errorf("startup preflight for site %q: %w", s.Name(), err)
+		}
 	}
 
 	// Step 5: Create the event logger.

@@ -119,8 +119,13 @@ demo-build: ## Build the VibeWarden Docker image locally (required before runnin
 
 # Start the full local demo stack — no Go toolchain required.
 # `vibewarden generate` runs inside the locally-built Docker image.
+#
+# --user is required since ADR-117: the image runs as uid 10001, and `generate`
+# writes into a host bind mount here. Without it the write fails on a Linux host,
+# and any file it did create would be owned by 10001 instead of you.
 demo: demo-build ## Start the full local demo stack (http://localhost:8080, Grafana http://localhost:3001)
 	docker run --rm \
+	  --user "$(shell id -u):$(shell id -g)" \
 	  -v "$(CURDIR)/examples/demo-app:/work" \
 	  -w /work \
 	  ghcr.io/vibewarden/vibewarden:latest \
@@ -141,6 +146,7 @@ demo: demo-build ## Start the full local demo stack (http://localhost:8080, Graf
 # Start demo with TLS — no Go toolchain required.
 demo-tls: demo-build ## Start the full local demo stack with self-signed TLS (https://localhost:8443)
 	docker run --rm \
+	  --user "$(shell id -u):$(shell id -g)" \
 	  -v "$(CURDIR)/examples/demo-app:/work" \
 	  -w /work \
 	  -e VIBEWARDEN_TLS_ENABLED=true \

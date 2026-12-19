@@ -1617,8 +1617,18 @@ in ADR-086. The bundle pipeline above is the only supported remote workflow.
     - Pin image to specific tag (not :latest)
     - read_only: true with tmpfs for /tmp
     - Resource limits (cpus, memory) on all containers
-    - cap_drop: [ALL], cap_add: [NET_BIND_SERVICE]
+    - cap_drop: [ALL] — no cap_add. The sidecar runs as uid 10001 and still
+      binds :80/:443 without NET_BIND_SERVICE, because Docker sets
+      net.ipv4.ip_unprivileged_port_start=0 per container netns. (Rootless
+      Podman does not; it is not a supported target.)
     - No privileged containers
+    - Everything mounted in must be usable by uid 10001: vibewarden.yaml
+      readable (vibew writes it 0644), the cert volume owned by it. Generated
+      stacks include a one-shot vibewarden-init service that chowns the volume;
+      hand-written compose files and vibew eject output need a one-time
+      `docker run --rm -v <project>_<volume>:/data alpine chown -R 10001:10001 /data`
+      when upgrading from v0.24.x. The sidecar fails fast with that exact
+      command before any ACME traffic if the volume is still root-owned.
 
   Security headers:
     - Set content_security_policy explicitly

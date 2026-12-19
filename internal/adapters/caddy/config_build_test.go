@@ -420,3 +420,34 @@ func TestBuildHTTPRedirectServer_ConnectionLimit(t *testing.T) {
 		t.Error("listener_wrappers set on redirect server although max_connections is 0")
 	}
 }
+
+// TestAssembleTopLevelConfig_DisablesConfigAutosave asserts the emitted Caddy
+// JSON switches off config persistence.
+//
+// Caddy otherwise writes every loaded config to $HOME/.config/caddy/autosave.json
+// on each Load. VibeWarden never resumes from it, nothing reads it back, and the
+// JSON embeds the admin token in plaintext — so the file is a secret leak and a
+// rootfs write that defeats the documented `read_only: true` recipe (ADR-117 §4).
+func TestAssembleTopLevelConfig_DisablesConfigAutosave(t *testing.T) {
+	cfg := &ports.ProxyConfig{
+		ListenAddr:   "127.0.0.1:8080",
+		UpstreamAddr: "127.0.0.1:3000",
+	}
+
+	result, err := assembleTopLevelConfig(cfg, map[string]any{"http": map[string]any{}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	admin, ok := result["admin"].(map[string]any)
+	if !ok {
+		t.Fatalf("admin key not found or not a map: %#v", result["admin"])
+	}
+	adminConfig, ok := admin["config"].(map[string]any)
+	if !ok {
+		t.Fatalf("admin.config not found or not a map: %#v", admin["config"])
+	}
+	if persist, ok := adminConfig["persist"].(bool); !ok || persist {
+		t.Errorf("admin.config.persist = %v, want false", adminConfig["persist"])
+	}
+}
