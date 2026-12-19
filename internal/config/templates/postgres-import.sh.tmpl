@@ -41,6 +41,31 @@ query() {
   psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atc "$1" </dev/null
 }
 
+# How long to wait for the server before giving up, in one-second steps.
+WAIT_SECONDS=${VIBEWARDEN_PG_WAIT_SECONDS:-120}
+
+# Wait until the server actually answers, over the same transport psql will use
+# (pg_isready honours PGHOST exactly as psql does).
+#
+# The kratos-db-import service already waits on kratos-db's healthcheck, but a
+# healthcheck is a compose promise, not a guarantee: this script is also run by
+# hand during a recovery, and the upgrade is always the first boot of an empty
+# new-major cluster. On that first boot the official entrypoint runs initdb and
+# then a temporary server with `listen_addresses=''` — unix socket only — before
+# starting the real one, so a TCP connection in that window is refused outright
+# and `set -e` would abort the upgrade before a single row moved.
+wait_for_server() {
+  waited=0
+  while [ "$waited" -lt "$WAIT_SECONDS" ]; do
+    if pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q >/dev/null 2>&1; then
+      return 0
+    fi
+    waited=$((waited + 1))
+    sleep 1
+  done
+  return 1
+}
+
 if [ -e "$RESTORED" ]; then
   echo "kratos-db-import: data was already restored on $(sed -n 's/^restored-at=//p' "$RESTORED"); nothing to do."
   exit 0
@@ -72,6 +97,10 @@ fi
 
 if [ ! -s "$DUMP_FILE" ]; then
   fail "the export is marked complete but $DUMP_FILE is missing or empty. Remove the kratos-db-dump volume and run the export again."
+fi
+
+if ! wait_for_server; then
+  fail "the PostgreSQL server at ${PGHOST:-the local socket} did not accept connections within ${WAIT_SECONDS}s, so the major-$legacy_major export was not restored. Nothing was written: your pre-upgrade data is still in the kratos-db-data volume and the export is still in kratos-db-dump. Check 'docker compose logs kratos-db' and bring the stack up again."
 fi
 
 # Restoring over a database that is already in use is the one irreversible step

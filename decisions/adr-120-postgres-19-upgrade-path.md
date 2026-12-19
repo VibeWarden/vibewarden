@@ -170,9 +170,12 @@ no `kratos-db` to upgrade would be a dangling artifact (the `NeedsOpenBaoConfig`
 New:
 
 - `internal/config/templates/postgres-export.sh.tmpl` — rendered to
-  `<bundle>/postgres/export.sh`, mode `0750`
+  `<bundle>/postgres/export.sh`, mode `0755`
 - `internal/config/templates/postgres-import.sh.tmpl` — rendered to
-  `<bundle>/postgres/import.sh`, mode `0750`
+  `<bundle>/postgres/import.sh`, mode `0755`
+
+Both are `0755`, not `0750`: each re-execs itself as uid 70 through `gosu`, and on a
+bind mount the file keeps its host owner and group, so uid 70 matches neither.
 - `decisions/adr-120-postgres-19-upgrade-path.md` — this file
 - `test/integration/postgres_upgrade_test.go` — behavioural 17 → 19 upgrade test
   (build tag `integration`)
@@ -243,7 +246,7 @@ Changed:
     restart: "no"
 ```
 
-`kratos-db` changes only its tag, its mount and its comment:
+`kratos-db` changes its tag, its mount, its comment and its healthcheck:
 
 ```yaml
     image: postgres:19-alpine
@@ -252,7 +255,24 @@ Changed:
       # cluster in /var/lib/postgresql/19/docker. Majors sit side by side in one
       # volume, so the next major needs no new volume (ADR-120, docker-library/postgres#1259).
       - kratos-db-store:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U kratos"]
 ```
+
+The healthcheck probes TCP rather than the unix socket because `kratos-db-import` is the
+first thing in this stack that waits on `service_healthy` and then connects over the
+network. The upgrade is always the first boot of an empty new-major cluster, and on a
+first boot the official entrypoint runs `initdb` and then a *temporary* server started
+with `listen_addresses=''` — unix socket only — for `/docker-entrypoint-initdb.d`, stops
+it, and only then starts the real server on TCP. The previous `pg_isready -U kratos` had
+no `-h`, so it probed the socket and answered *"accepting connections"* during that
+window: compose marked `kratos-db` healthy, `kratos-db-import` started, and its first
+`psql` over `PGHOST` got `connection refused`, which under `set -eu` exits non-zero, so
+`kratos-migrate` never ran and the stack did not come up. Confirmed against
+`postgres:19-alpine` by holding the init phase open with a sleeping init script: the
+socket probe reported ready while `psql -h 127.0.0.1` was refused. `import.sh` also waits
+for the server itself before its first query, since a healthcheck does not gate a script
+someone runs by hand during a recovery.
 
 `kratos-migrate`'s `depends_on` moves from `kratos-db: service_healthy` to
 `kratos-db-import: service_completed_successfully`. Ordering is not cosmetic: Kratos must
@@ -399,7 +419,7 @@ On a fresh stack only steps 2 and 7 happen, and `postgres:17-alpine` is never pu
 **Unit, on generated artifact content** (memory `feedback_artifact_tests`), in
 `internal/app/generate/service_test.go`:
 
-- the bundle contains `postgres/export.sh` and `postgres/import.sh`, both mode `0750`
+- the bundle contains `postgres/export.sh` and `postgres/import.sh`, both mode `0755` — uid 70 must be able to read them after gosu drops privileges
 - compose contains `kratos-db-export` with `profiles: [pg-upgrade]`, `user: "0:0"`,
   `command: []`, the legacy mount **read-write** and the `postgres:17-alpine` pin
 - compose contains `kratos-db-import` with the legacy mount **read-only** (`:ro`), the
@@ -412,6 +432,9 @@ On a fresh stack only steps 2 and 7 happen, and `postgres:17-alpine` is never pu
 - `export.sh` asserts `standard_conforming_strings`, guards `postmaster.pid` and pins
   `EXPECTED_MAJOR=17`; `import.sh` restores with `--single-transaction` and
   `ON_ERROR_STOP=1` and prints the `--profile pg-upgrade` command
+- `kratos-db`'s healthcheck probes TCP (`-h 127.0.0.1 -p 5432`), and `import.sh` calls
+  `wait_for_server` *before* its first query. Both are artifact assertions on purpose:
+  the end-to-end test can only lose the init-phase race by chance, these cannot.
 
 **Pin-drift guard**, `internal/config/templates/image_pins_test.go`: two tags for one image
 name in one source currently makes `parseImagePins` and `templatePins` fail with *"all

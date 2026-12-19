@@ -53,7 +53,10 @@ services:
     networks:
       - vibewarden
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vibewarden -d vibewarden"]
+      # -h 127.0.0.1: a socket-based pg_isready reports "accepting connections"
+      # during the entrypoint's init-phase temporary server, which runs with
+      # listen_addresses='' and refuses every TCP client. Probe the port.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U vibewarden -d vibewarden"]
       interval: 5s
       timeout: 5s
       retries: 5

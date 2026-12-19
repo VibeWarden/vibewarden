@@ -2088,6 +2088,61 @@ func TestGenerate_Postgres_LiveServiceUsesUpstreamMountLayout(t *testing.T) {
 	}
 }
 
+// TestGenerate_Postgres_HealthcheckProbesTCP pins the one detail that decides
+// whether `depends_on: kratos-db: condition: service_healthy` means what
+// kratos-db-import needs it to mean.
+//
+// On the first boot of an empty data directory — which is every run of the
+// upgrade path — the official entrypoint runs initdb and then a temporary
+// server started with `listen_addresses=”`, a unix socket and nothing else,
+// before it stops that one and starts the real server on TCP. A socket-based
+// `pg_isready -U kratos` answers "accepting connections" during that window, so
+// compose marks kratos-db healthy, kratos-db-import starts, and its first psql
+// over PGHOST dies with "connection refused"; `set -eu` then exits non-zero,
+// kratos-migrate never runs, and the stack does not come up. Probing the TCP
+// port cannot pass before the real postmaster is listening.
+//
+// This assertion is the deterministic half of the integration coverage: the
+// end-to-end test can only lose that race by chance, this one cannot.
+func TestGenerate_Postgres_HealthcheckProbesTCP(t *testing.T) {
+	compose := renderCompose(t, localKratosConfig())
+
+	block := composeServiceBlock(t, compose, "kratos-db")
+
+	healthIdx := bytes.Index(block, []byte("healthcheck:"))
+	if healthIdx < 0 {
+		t.Fatalf("kratos-db has no healthcheck; kratos-db-import waits on service_healthy\nblock:\n%s", block)
+	}
+	health := block[healthIdx:]
+
+	if !bytes.Contains(health, []byte("pg_isready")) {
+		t.Fatalf("kratos-db healthcheck must call pg_isready\nhealthcheck:\n%s", health)
+	}
+	if !bytes.Contains(health, []byte("-h 127.0.0.1")) {
+		t.Errorf("kratos-db healthcheck must probe TCP (-h 127.0.0.1): a socket probe passes during the entrypoint's listen_addresses='' init phase, and kratos-db-import then connects over PGHOST and is refused\nhealthcheck:\n%s", health)
+	}
+	if !bytes.Contains(health, []byte("-p 5432")) {
+		t.Errorf("kratos-db healthcheck must name the port it probes\nhealthcheck:\n%s", health)
+	}
+}
+
+// composeServiceBlock returns the body of one top-level service definition from
+// a rendered compose file. The two-space indentation in the key is what keeps it
+// from matching a `depends_on:` entry of the same name.
+func composeServiceBlock(t *testing.T, compose []byte, service string) []byte {
+	t.Helper()
+
+	idx := bytes.Index(compose, []byte("\n  "+service+":\n"))
+	if idx < 0 {
+		t.Fatalf("%s service missing\ncompose:\n%s", service, compose)
+	}
+	block := compose[idx+1:]
+	if next := bytes.Index(block, []byte("\n\n  ")); next >= 0 {
+		block = block[:next]
+	}
+	return block
+}
+
 // TestGenerate_Postgres_UpgradeServices asserts the shape of the two one-shot
 // upgrade services (ADR-120). Each assertion stands for a verified failure mode:
 // without `user: "0:0"` pg_dump cannot create its output file on a fresh
@@ -2184,6 +2239,11 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 				"--single-transaction",
 				"docker compose --profile pg-upgrade run --rm kratos-db-export",
 				"row-counts.env",
+				// Defence in depth for the init-phase race the kratos-db
+				// healthcheck also covers: this script is run by hand during a
+				// recovery, where no healthcheck gates it at all.
+				"wait_for_server",
+				"pg_isready",
 			},
 		},
 	}
@@ -2222,6 +2282,24 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 	}
 	if pgDumpAllCallRe.Match(data) {
 		t.Errorf("export.sh calls pg_dumpall; it must dump the single database only:\n%s", data)
+	}
+
+	// The wait is only worth anything before the first query. `set -eu` means
+	// one refused connection ends the script, so a wait placed after the
+	// existence probe would never be reached on the boot that needs it.
+	importData, err := os.ReadFile(filepath.Join(outputDir, "postgres", "import.sh")) // #nosec G304 -- path is built from t.TempDir()
+	if err != nil {
+		t.Fatalf("reading postgres/import.sh: %v", err)
+	}
+	wait := bytes.Index(importData, []byte("if ! wait_for_server"))
+	firstQuery := bytes.Index(importData, []byte(`query "select count(*) from pg_tables`))
+	switch {
+	case wait < 0:
+		t.Errorf("import.sh never calls wait_for_server; the first query runs against a server that may still be in its init phase:\n%s", importData)
+	case firstQuery < 0:
+		t.Errorf("import.sh no longer probes pg_tables before restoring; the live-data guard is gone:\n%s", importData)
+	case wait > firstQuery:
+		t.Errorf("import.sh waits for the server after its first query, which is too late under set -e:\n%s", importData)
 	}
 }
 

@@ -225,7 +225,14 @@ services:
     networks:
       - {{ .InternalNetworkName }}
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U kratos"]
+      # -h 127.0.0.1 is load-bearing, not noise. On the first boot of an empty
+      # data directory the official entrypoint runs initdb and then a temporary
+      # server with `listen_addresses=''` — unix socket only — before it starts
+      # the real one. A socket-based `pg_isready -U kratos` answers "accepting
+      # connections" during that window, so kratos-db-import (which connects
+      # over TCP via PGHOST) would start too early and die on a refused
+      # connection. Probing the TCP port cannot pass until the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U kratos"]
       interval: 5s
       timeout: 5s
       retries: 10

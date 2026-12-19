@@ -53,7 +53,12 @@ services:
       # volume mounts one level up (docker-library/postgres#1259).
       - postgres_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      # Probe the TCP port, not the unix socket. On the first boot of an empty
+      # volume the Postgres entrypoint runs a temporary server with
+      # listen_addresses='' for its init scripts; a socket-based `pg_isready`
+      # reports "accepting connections" then, and anything that waits on
+      # service_healthy and connects over the network gets refused.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 5432 -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
       interval: 5s
       timeout: 5s
       retries: 10
