@@ -35,9 +35,15 @@ WORKDIR /app
 
 ENV NODE_ENV=production
 
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
-COPY --from=builder /app/public* ./public/
+# --chown so the `node` user below owns /app: the standalone server creates
+# .next/cache at runtime, which fails on a root-owned tree.
+COPY --from=builder --chown=node:node /app/.next/standalone ./
+COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+COPY --from=builder --chown=node:node /app/public* ./public/
+
+# Run as the unprivileged `node` user that the official image already ships
+# (uid 1000). Port 3000 is unprivileged, so nothing here needs root.
+USER node
 
 # The app listens on port 3000 by default.
 EXPOSE 3000

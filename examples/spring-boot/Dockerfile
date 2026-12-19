@@ -16,7 +16,11 @@ RUN mvn package -DskipTests -B
 
 FROM eclipse-temurin:25-jre-alpine
 RUN apk add --no-cache wget
+# Run as a non-root user. The app writes no files and port 3000 is
+# unprivileged, so nothing here needs root.
+RUN addgroup -S app && adduser -S -G app app
 WORKDIR /app
 COPY --from=build /app/target/*.jar app.jar
+USER app
 EXPOSE 3000
 CMD ["java", "-jar", "app.jar"]
