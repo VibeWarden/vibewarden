@@ -421,7 +421,7 @@ Two components the old config used are gone or going upstream, so the generated
 `observability/otel-collector/config.yaml` changes:
 
 - The contrib `loki` exporter was removed in 0.131.0. Logs now go to Loki's own
-  OTLP endpoint (`http://loki:3100/otlp`) through the core `otlphttp` exporter.
+  OTLP endpoint (`http://loki:3100/otlp`) through the core `otlp_http` exporter.
 - The `batch` processor was deprecated in 0.167.0 and is replaced by
   `queue_batch`, with the same 10s flush and 1024-item batch size.
 
