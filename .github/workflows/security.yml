@@ -85,9 +85,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      # Held at 0.69.3: since 0.71.0 a 429 from Maven Central while resolving
+      # examples/spring-boot/pom.xml is fatal (aquasecurity/trivy#10693), so the
+      # non-blocking examples scan below can fail this job on shared runners.
+      # Moving past it needs a pre-populated ~/.m2, not --offline-scan, which
+      # would drop the versions inherited from the Spring Boot parent.
       - name: Install Trivy
         run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.77.0
+          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh | sh -s -- -b /usr/local/bin v0.69.3
 
       - name: Run Trivy filesystem scan (dependencies)
         run: |
