@@ -2411,7 +2411,10 @@ func TestGenerate_Postgres_ImportWaitSecondsGuard(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cmd := exec.Command("/bin/sh", "-s", tt.value) // #nosec G204 -- fixed interpreter, script read from the generated bundle
+			// "--" is required: without it the shell claims "-1" as an
+			// option of its own, exits 2 before reading the script, and the
+			// negative case would score as a rejection the guard never made.
+			cmd := exec.Command("/bin/sh", "-s", "--", tt.value) // #nosec G204 -- fixed interpreter, script read from the generated bundle
 			cmd.Stdin = strings.NewReader(harness)
 			var stderr bytes.Buffer
 			cmd.Stderr = &stderr
@@ -2421,9 +2424,21 @@ func TestGenerate_Postgres_ImportWaitSecondsGuard(t *testing.T) {
 			if runErr != nil && !errors.As(runErr, &exitErr) {
 				t.Fatalf("running the guard for %q: %v", tt.value, runErr)
 			}
-			if rejected := runErr != nil; rejected != tt.wantReject {
-				t.Errorf("guard for %q rejected = %v, want %v\nstderr: %s\nguard:\n%s",
-					tt.value, rejected, tt.wantReject, stderr.String(), guard)
+
+			// The harness exits 0 when the guard accepts and 1 from the
+			// stubbed fail() when it rejects. Any other status comes from the
+			// shell itself, which means the guard never ran.
+			got := 0
+			if exitErr != nil {
+				got = exitErr.ExitCode()
+			}
+			want := 0
+			if tt.wantReject {
+				want = 1
+			}
+			if got != want {
+				t.Errorf("guard for %q exited %d, want %d\nstderr: %s\nguard:\n%s",
+					tt.value, got, want, stderr.String(), guard)
 			}
 		})
 	}
