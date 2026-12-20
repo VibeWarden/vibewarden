@@ -1,0 +1,77 @@
+name: Scorecard
+
+# OpenSSF Scorecard measures the repository's own security posture (rulesets,
+# token permissions, dependency pinning, SAST coverage, release signing) and
+# publishes the findings to the Security tab.
+#
+# Weekly only. Scorecard scores repository metadata rather than the diff, so
+# the upstream example's `push: branches: [main]` trigger would re-run the
+# whole analysis on every merge for no new signal. The schedule is also what
+# keeps the Maintained check current:
+# https://github.com/ossf/scorecard/blob/main/docs/checks.md#maintained
+on:
+  schedule:
+    # Mondays, 05:31 UTC — off the hour, and before the Dependabot runs.
+    - cron: "31 5 * * 1"
+  # Branch-Protection is the one check that reacts to an event instead of a
+  # commit, and it only reports on the default branch.
+  branch_protection_rule:
+
+# No workflow-level write permission, and `id-token: write` scoped to the one
+# job that runs the action: the publishing API rejects results from a workflow
+# that breaks either rule.
+# https://github.com/ossf/scorecard-action#workflow-restrictions
+permissions:
+  contents: read
+
+jobs:
+  analysis:
+    name: Scorecard analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # Scorecard supports the default branch only; branch_protection_rule can
+    # fire for a rule on any branch.
+    if: github.event.repository.default_branch == github.ref_name
+    permissions:
+      security-events: write # required for SARIF upload to GitHub Security tab
+      id-token: write # OIDC token that signs results sent to api.scorecard.dev
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # Scorecard reads the repository through the API, not from the
+          # working copy, so the job has no use for a stored credential.
+          persist-credentials: false
+
+      # Pinned to an exact minor, like the other third-party security tools in
+      # security.yml (Semgrep, Trivy): a bump then arrives as a reviewable
+      # Dependabot PR instead of moving silently under a major tag.
+      - name: Run analysis
+        uses: ossf/scorecard-action@v2.6.0
+        with:
+          results_file: results.sarif
+          results_format: sarif
+          # Replaces the OpenSSF team's own weekly scan of this repo with this
+          # run, and is what makes the results readable over api.scorecard.dev.
+          publish_results: true
+          # A rejected publish means this workflow drifted out of the API's
+          # restrictions. Fail the step rather than leave a warning annotation
+          # on a job nobody watches.
+          fail_on_publish_error: true
+
+      # The results file is written before the publish attempt, so both uploads
+      # run even when the step above failed.
+      - name: Upload Scorecard SARIF artifact
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: scorecard-sarif
+          path: results.sarif
+          retention-days: 5
+
+      - name: Upload Scorecard SARIF to GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: results.sarif
+          category: scorecard
