@@ -2,6 +2,7 @@ package cmd_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -43,6 +45,21 @@ func execProbe(t *testing.T, args []string) (string, string, error) {
 	root.SetErr(&stderr)
 	root.SetArgs(append([]string{"probe"}, args...))
 	err := root.Execute()
+	return stdout.String(), stderr.String(), err
+}
+
+// execProbeCtx is execProbe with a caller-supplied context. The probe service
+// checks ctx.Err() on every retry iteration, so a short deadline lets a test
+// observe the retry loop's first progress lines without waiting out the full
+// 30s production budget (#1313).
+func execProbeCtx(ctx context.Context, t *testing.T, args []string) (string, string, error) {
+	t.Helper()
+	root := newProbeRoot()
+	var stdout, stderr bytes.Buffer
+	root.SetOut(&stdout)
+	root.SetErr(&stderr)
+	root.SetArgs(append([]string{"probe"}, args...))
+	err := root.ExecuteContext(ctx)
 	return stdout.String(), stderr.String(), err
 }
 
@@ -270,8 +287,13 @@ func tlsAlertServer(t *testing.T) net.Listener {
 // constructs "https://127.0.0.1:<port>/_vibewarden/health" and hits the alert
 // server. The first "Waiting for ACME issuance..." progress line is written
 // before the first sleep, so it appears on stderr even if the test finishes
-// quickly. The default 30s budget is accepted: the test is bounded by
-// -test.timeout and the alert server replies in microseconds per iteration.
+// quickly.
+//
+// The run is bounded by a short context deadline rather than the production
+// 30s TLS-retry budget: runTLSRetry checks ctx.Err() once per 2s poll, so the
+// loop exits after the first iteration and the progress lines this test
+// asserts on are already written. Waiting out the real budget made this the
+// second-slowest test in the repo (#1313).
 //
 // Assertions:
 //   - stderr contains "Waiting for ACME issuance" (ProgressWriter wired correctly)
@@ -294,7 +316,10 @@ func TestProbeCmd_ProgressWriter_WiredToStderr(t *testing.T) {
 	_ = os.Chdir(dir)
 	t.Cleanup(func() { _ = os.Chdir(origWd) })
 
-	stdout, stderr, _ := execProbe(t, []string{"--env", "production"})
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	stdout, stderr, _ := execProbeCtx(ctx, t, []string{"--env", "production"})
 
 	// The TLS retry loop writes progress to Options.ProgressWriter, which must
 	// be wired to stderr on the --env path.
