@@ -7,6 +7,14 @@ VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo "dev
 LDFLAGS := -ldflags "-X main.version=$(VERSION)"
 BINARY := bin/vibewarden
 
+# golangci-lint version. MUST stay in sync with .github/workflows/ci.yml, so
+# that `make check` and CI reach the same verdict. Invoked via `go run` rather
+# than a PATH binary: a locally installed newer release reports findings CI
+# does not (2.16.0 ships gosec 2.30.0, which resolves named permission
+# constants), which made the pre-push hook unpassable on a clean tree.
+GOLANGCI_LINT_VERSION ?= v2.15.0
+GOLANGCI_LINT := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+
 # Build the binary
 build:
 	@mkdir -p bin
@@ -18,7 +26,7 @@ test:
 
 # Run linter
 lint:
-	golangci-lint run
+	$(GOLANGCI_LINT) run
 
 # Build and run
 run: build
@@ -61,7 +69,7 @@ check: ## Run all quality checks (lint, build, tests)
 	@echo "==> Checking formatting (main module)..."
 	@test -z "$$(gofmt -l .)" || (echo "gofmt: these files need formatting:" && gofmt -l . && exit 1)
 	@echo "==> Running golangci-lint (main module)..."
-	golangci-lint run ./...
+	$(GOLANGCI_LINT) run ./...
 	@echo "==> Building (main module)..."
 	go build ./...
 	@echo "==> Running tests (main module)..."

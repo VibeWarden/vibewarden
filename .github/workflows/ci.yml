@@ -103,6 +103,7 @@ jobs:
           # bundle, generate, scaffold, upgrade and template code. Each one needs a
           # decision (tighten the mode, or annotate why it is wide) before the
           # bump; do not silence the rules to get there.
+          # Keep in sync with GOLANGCI_LINT_VERSION in the Makefile.
           version: v2.15.0
 
   build-and-test:
