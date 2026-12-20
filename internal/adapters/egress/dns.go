@@ -131,6 +131,25 @@ func (g *SSRFGuard) DialContext(ctx context.Context, network, addr string) (net.
 	return d.DialContext(ctx, network, net.JoinHostPort(host, port))
 }
 
+// CheckAddr returns the SSRF verdict for addr ("host:port") without opening a
+// connection. It returns an *SSRFBlockedError when the host is — or resolves
+// to — an address inside a blocked private or reserved range, and nil when a
+// dial would be allowed to proceed.
+//
+// DialContext applies the same verdict before dialing. Callers that only need
+// the decision (diagnostics, tooling, tests) should use CheckAddr so they do
+// not pay for, or depend on, a real network round-trip.
+func (g *SSRFGuard) CheckAddr(ctx context.Context, addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("egress: parsing address %q: %w", addr, err)
+	}
+	if !g.cfg.BlockPrivate {
+		return nil
+	}
+	return g.checkHost(ctx, host)
+}
+
 // checkHost resolves host and verifies that none of the resolved addresses fall
 // within a blocked private/reserved range. It returns ErrSSRFBlocked if any
 // resolved address is blocked, nil otherwise.
