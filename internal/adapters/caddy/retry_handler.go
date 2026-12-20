@@ -107,6 +107,7 @@ func (h *RetryHandler) ProvisionWith(services RuntimeServices) error {
 		h.logger = slog.New(slog.NewJSONHandler(os.Stderr, nil))
 	}
 	h.eventLogger = services.EventLogger
+	h.metrics = services.MetricsCollector
 	return nil
 }
 

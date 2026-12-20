@@ -6,7 +6,11 @@
 // breaking as configured by the user.
 package egress
 
-import "time"
+import (
+	"time"
+
+	"github.com/vibewarden/vibewarden/internal/domain/latency"
+)
 
 // Config holds all settings for the egress proxy plugin.
 // It maps to the egress section of vibewarden.yaml.
@@ -42,6 +46,10 @@ type Config struct {
 
 	// Routes is the ordered list of egress route definitions.
 	Routes []RouteConfig
+
+	// SlowRequest resolves the slow-request threshold for each egress route.
+	// The zero value never reports a call as slow.
+	SlowRequest latency.Thresholds
 }
 
 // RouteConfig describes a single egress allowlist entry.

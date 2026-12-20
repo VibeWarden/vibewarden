@@ -79,6 +79,8 @@ func (f *fakeMetricsCollector) ObserveEgressDuration(_, _ string, _ time.Duratio
 func (f *fakeMetricsCollector) IncEgressErrorTotal(_ string) {}
 
 // SetTLSCertExpirySeconds implements ports.MetricsCollector and does nothing.
+func (f *fakeMetricsCollector) IncSlowRequest(_, _, _ string) {}
+
 func (f *fakeMetricsCollector) SetTLSCertExpirySeconds(_ string, _ float64) {}
 
 // Compile-time check: fakeMetricsCollector satisfies ports.MetricsCollector.

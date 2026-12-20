@@ -223,6 +223,7 @@ func buildEgressPlugin(cfg *config.Config, eventLogger ports.EventLogger, logger
 		DefaultResponseSizeLimit: defaultResponseSizeBytes,
 		BlockPrivate:             ec.DNS.BlockPrivate,
 		AllowedPrivate:           ec.DNS.AllowedPrivate,
+		SlowRequest:              config.BuildSlowRequestThresholds(cfg, logger),
 	}
 
 	// Map route configs.

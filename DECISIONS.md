@@ -8,6 +8,17 @@ Each ADR is a standalone file at `decisions/adr-NNN-title.md`.
 
 ## PM Log
 
+### 2026-12-20 — #483 slow request detection spec finalised
+
+- Posted full spec as a PM comment on #483 (https://github.com/VibeWarden/vibewarden/issues/483#issuecomment-7884983199).
+- Labels: kept existing `epic:observability` + `priority:medium`; added `status:ready-for-arch` (lowercase, only status label present).
+- Verified before writing the spec that the gap is real and current on `main`: no existing `slow_request`/`request.slow`/`SlowRequest` anywhere in the repo. `MetricsMiddleware` (`internal/middleware/metrics.go`) already records `vibewarden_request_duration_seconds` for every request and the egress proxy's `egress.response` event (`internal/domain/events/egress.go`) already carries a per-call duration, but neither is threshold-gated or emits a distinct AI-readable signal. Not redundant with either — this story adds the threshold-crossing log event + counter that the existing unconditional histogram/event don't provide, squarely the project's AI-readable-log differentiator. Not challenged — proceeded with the spec.
+- Corrected two factual errors in the issue's own draft acceptance criteria rather than carrying them forward: (1) the issue specified log severity `warn`, but `internal/domain/events/enrichment.go`'s `Severity` enum is a closed set of `info`/`low`/`medium`/`high`/`critical` with no `warn` value — recommended `medium` per precedent (`ratelimit.exceeded`, egress slow-path events), left exact choice open; (2) added a new validation acceptance criterion (`vibew validate`/`vibew bundle` reject zero/negative/unparsable threshold) since no existing config check covers it.
+- Core acceptance criteria: global + per-path configurable threshold (default 5s, duration-string syntax); `request.slow` event with path/method/duration/threshold/request_id payload; new `vibewarden_slow_requests_total` counter reusing the existing normalized-path-pattern label scheme (explicitly barred from introducing a second uncontrolled-cardinality label source); full-round-trip timing; works for both inbound and egress; schema docs (`docs/ai-log-schema.md`, published `event.json`), `docs/observability.md`, `vibewarden.reference.yaml`, CHANGELOG updated.
+- Out of scope: automatic remediation/profiling/tracing beyond existing `trace_id`, sampling (every slow request logs, no sampling), and any modification to the existing unconditional duration histogram or `egress.response` event — this is a new parallel signal, not a change to those.
+- Open questions delegated to architect: (1) whether a slow egress call should emit a second distinct `request.slow` event or fold slow-flag info into the existing `egress.response` event instead — directly determines whether inbound/egress detection share one code path; (2) metric label naming for egress (issue says `path`, but egress identifies by route name per `EgressRequestParams.Route`, not a URL path); (3) per-path override config shape (no exact existing precedent, `bodysize` per-path overrides cited as prior art only); (4) best-fit `Category` enum value since the current enum has no performance/latency category (closest: `network`, `resilience`).
+- Added to v1 project board successfully (`gh project item-add 1 --owner VibeWarden` succeeded).
+
 ### 2026-12-19 — #1656 Postgres major-version upgrade path spec finalised
 
 - Posted full spec as a PM comment on #1656 (https://github.com/VibeWarden/vibewarden/issues/1656#issuecomment-7874798627).

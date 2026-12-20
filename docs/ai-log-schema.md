@@ -233,6 +233,12 @@ To stream events in real-time from a running sidecar, use the MCP tool
 |---|---|
 | `request.blocked` | Request blocked by a middleware policy (not auth or rate limiting). |
 
+### Latency
+
+| Event type | Description |
+|---|---|
+| `request.slow` | A request took longer than the configured `telemetry.slow_request` threshold. Emitted for both inbound requests and egress calls; the payload's `scope` field distinguishes them. Observation only — nothing is blocked or retried. |
+
 ### TLS
 
 | Event type | Description |
@@ -487,6 +493,48 @@ Allowed `reason` values (v1 frozen set):
     "retry_after_seconds": 5,
     "path":                "/api/login",
     "method":              "POST"
+  }
+}
+```
+
+### request.slow
+
+Inbound. A slow egress call looks the same with `"scope": "egress"`, the route
+name in `route`, an empty `path`, `"triggered_by": "egress_proxy"` and a
+`resource.type` of `egress_route`.
+
+All six payload keys are always present: under the v1 freeze a payload's
+`required` set is locked and a new optional field needs a v2 bump, so the
+inapplicable one of `path`/`route` carries an empty string rather than being
+omitted. `request_id` and `trace_id` ride in the envelope, never in the payload.
+
+```json
+{
+  "schema_version": "v1",
+  "event_type":     "request.slow",
+  "timestamp":      "2026-12-20T14:32:11.902Z",
+  "severity":       "medium",
+  "category":       "network",
+  "ai_summary":     "Slow inbound request: GET /api/export took 7.412s, over the 5.000s threshold",
+  "actor": {
+    "type": "system",
+    "id":   ""
+  },
+  "resource": {
+    "type":   "http_endpoint",
+    "path":   "/api/export",
+    "method": "GET"
+  },
+  "request_id":   "req_01HZ123ABC",
+  "trace_id":     "4bf92f3577b34da6a3ce929d0e0e4736",
+  "triggered_by": "slow_request_handler",
+  "payload": {
+    "scope":             "inbound",
+    "method":            "GET",
+    "path":              "/api/export",
+    "route":             "",
+    "duration_seconds":  7.412,
+    "threshold_seconds": 5
   }
 }
 ```

@@ -887,6 +887,40 @@ telemetry:
     # Requires telemetry.otlp.enabled to be true and telemetry.otlp.endpoint to be set.
     enabled: false
 
+  # Slow-request detection.
+  # When a request takes longer than the resolved threshold, VibeWarden emits a
+  # request.slow structured event (severity: medium) and increments the
+  # vibewarden_slow_requests_total counter. Nothing is blocked or retried — this
+  # is an observation only. Covers both inbound requests and outbound calls made
+  # through the egress proxy.
+  slow_request:
+    # Enable slow-request detection (default: true).
+    # telemetry.enabled: false also silences it.
+    enabled: true
+
+    # Global threshold as a Go duration string, e.g. "5s", "500ms" (default: "5s").
+    # Must be > 0. vibew validate / vibew bundle reject an unparsable, zero or
+    # negative value even when enabled is false.
+    threshold: "5s"
+
+    # Per-path (inbound) and per-route (egress) threshold overrides.
+    # Each entry sets exactly one of path or route, never both:
+    #   path  — inbound URL path prefix, longest matching prefix wins
+    #   route — egress route name, matched exactly
+    # Duplicate paths or routes are rejected so resolution stays deterministic.
+    #
+    # Per-route overrides matter for LLM egress: a 5s global threshold would
+    # otherwise fire on virtually every call. Long-lived streaming (SSE)
+    # endpoints need a per-path override for the same reason — only protocol
+    # upgrades (WebSocket) are excluded automatically.
+    # Example:
+    #   overrides:
+    #     - path: "/api/export"
+    #       threshold: "30s"
+    #     - route: "openai"
+    #       threshold: "60s"
+    overrides: []
+
 # CORS (Cross-Origin Resource Sharing)
 # Injects Access-Control-* headers and handles OPTIONS preflight requests.
 # Enable this when your app is served from a different origin than the browser app

@@ -119,6 +119,10 @@ type ProxyConfig struct {
 	// BodySize configuration — controls request body size limiting.
 	BodySize BodySizeConfig
 
+	// SlowRequest configuration — controls threshold-gated slow-request
+	// detection for inbound requests.
+	SlowRequest SlowRequestConfig
+
 	// IPFilter configuration — controls IP-based access control.
 	IPFilter IPFilterConfig
 
@@ -276,6 +280,48 @@ type BodySizeOverride struct {
 	// MaxBytes is the maximum request body size for this path in bytes.
 	// A value of 0 means no limit for this path.
 	MaxBytes int64
+}
+
+// SlowRequestConfig holds configuration for threshold-gated slow-request
+// detection. It is the ports-level form of telemetry.slow_request: the single
+// YAML overrides list is split into two typed slices here, so no consumer has
+// to re-inspect which of path/route an entry carried.
+type SlowRequestConfig struct {
+	// Enabled toggles slow-request detection.
+	Enabled bool
+
+	// Threshold is the global latency above which a request is reported slow.
+	// A value of 0 or less disables detection for everything that does not
+	// match an override.
+	Threshold time.Duration
+
+	// PathOverrides defines per-path inbound thresholds that take precedence
+	// over Threshold. The longest matching path prefix wins.
+	PathOverrides []SlowRequestPathOverride
+
+	// RouteOverrides defines per-route egress thresholds that take precedence
+	// over Threshold. The route name is matched exactly.
+	RouteOverrides []SlowRequestRouteOverride
+}
+
+// SlowRequestPathOverride defines a path-specific slow-request threshold for
+// inbound requests.
+type SlowRequestPathOverride struct {
+	// Path is the URL path prefix to match (e.g. "/api/export").
+	Path string
+
+	// Threshold is the latency above which a matching request is slow.
+	Threshold time.Duration
+}
+
+// SlowRequestRouteOverride defines a route-specific slow-request threshold for
+// egress calls.
+type SlowRequestRouteOverride struct {
+	// Route is the egress route name to match exactly (e.g. "openai").
+	Route string
+
+	// Threshold is the latency above which a call on Route is slow.
+	Threshold time.Duration
 }
 
 // AdminProxyConfig holds configuration for exposing the admin API through

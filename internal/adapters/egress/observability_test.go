@@ -61,6 +61,13 @@ type fakeMetricsCollector struct {
 	requestTotals []egressRequestTotalCall
 	durations     []egressDurationCall
 	errorTotals   []string
+	slowRequests  []slowRequestCall
+}
+
+type slowRequestCall struct {
+	scope  string
+	target string
+	method string
 }
 
 type egressRequestTotalCall struct {
@@ -106,6 +113,21 @@ func (f *fakeMetricsCollector) IncEgressErrorTotal(route string) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.errorTotals = append(f.errorTotals, route)
+}
+
+func (f *fakeMetricsCollector) IncSlowRequest(scope, target, method string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slowRequests = append(f.slowRequests, slowRequestCall{scope, target, method})
+}
+
+// SlowRequests returns a copy of the recorded IncSlowRequest calls.
+func (f *fakeMetricsCollector) SlowRequests() []slowRequestCall {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]slowRequestCall, len(f.slowRequests))
+	copy(out, f.slowRequests)
+	return out
 }
 
 // SetTLSCertExpirySeconds implements ports.MetricsCollector and does nothing.

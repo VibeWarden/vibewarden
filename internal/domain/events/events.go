@@ -45,6 +45,12 @@ const (
 	// security policy violation).
 	EventTypeRequestBlocked = "request.blocked"
 
+	// EventTypeRequestSlow is emitted when a request takes longer than the
+	// configured telemetry.slow_request threshold. It covers both inbound
+	// requests proxied to the wrapped application and outbound calls made
+	// through the egress proxy; the payload's scope field distinguishes them.
+	EventTypeRequestSlow = "request.slow"
+
 	// EventTypeTLSCertificateIssued is emitted when a new TLS certificate is
 	// successfully obtained or renewed.
 	EventTypeTLSCertificateIssued = "tls.certificate_issued"

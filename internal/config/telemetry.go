@@ -1,6 +1,9 @@
 package config
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+)
 
 // MetricsConfig holds Prometheus metrics settings.
 //
@@ -48,6 +51,45 @@ type TelemetryConfig struct {
 
 	// Traces configures distributed tracing settings.
 	Traces TracesConfig `mapstructure:"traces"`
+
+	// SlowRequest configures threshold-gated slow-request detection.
+	SlowRequest SlowRequestConfig `mapstructure:"slow_request"`
+}
+
+// SlowRequestConfig holds threshold-gated slow-request detection settings.
+//
+// When a request (inbound, or outbound through the egress proxy) takes longer
+// than the resolved threshold, VibeWarden emits a request.slow structured event
+// and increments vibewarden_slow_requests_total. Nothing is blocked or retried:
+// this is an observation only.
+type SlowRequestConfig struct {
+	// Enabled toggles slow-request detection (default: true).
+	Enabled bool `mapstructure:"enabled"`
+
+	// Threshold is the global latency above which a request is reported slow,
+	// as a Go duration string (e.g. "5s", "500ms"). Default: "5s".
+	Threshold string `mapstructure:"threshold"`
+
+	// Overrides defines per-path (inbound) and per-route (egress) thresholds
+	// that take precedence over Threshold.
+	Overrides []SlowRequestOverrideConfig `mapstructure:"overrides"`
+}
+
+// SlowRequestOverrideConfig is a single slow-request threshold override.
+// Exactly one of Path or Route must be set: Path matches an inbound URL path by
+// longest prefix, Route matches an egress route name exactly.
+type SlowRequestOverrideConfig struct {
+	// Path is the inbound URL path prefix this override applies to
+	// (e.g. "/api/export"). Mutually exclusive with Route.
+	Path string `mapstructure:"path"`
+
+	// Route is the egress route name this override applies to (e.g. "openai").
+	// Mutually exclusive with Path.
+	Route string `mapstructure:"route"`
+
+	// Threshold is the latency above which a matching request is reported
+	// slow, as a Go duration string (e.g. "30s"). Required.
+	Threshold string `mapstructure:"threshold"`
 }
 
 // TracesConfig holds distributed tracing settings.
@@ -177,7 +219,71 @@ func validateTelemetry(c *Config) []string {
 	if c.Telemetry.Logs.OTLP && c.Telemetry.OTLP.Endpoint == "" {
 		errs = append(errs, "telemetry.logs.otlp requires telemetry.otlp.endpoint")
 	}
+	errs = append(errs, validateSlowRequest(c.Telemetry.SlowRequest)...)
 	return errs
+}
+
+// validateSlowRequest validates the telemetry.slow_request block.
+//
+// Validation runs even when the block is disabled, so a typo in a threshold is
+// reported by vibew validate / vibew bundle rather than lying dormant until
+// somebody flips enabled to true.
+func validateSlowRequest(sr SlowRequestConfig) []string {
+	var errs []string
+
+	if sr.Threshold != "" {
+		if _, err := parsePositiveDuration(sr.Threshold); err != nil {
+			errs = append(errs, fmt.Sprintf("telemetry.slow_request.threshold: %s", err.Error()))
+		}
+	}
+
+	seenPaths := make(map[string]struct{}, len(sr.Overrides))
+	seenRoutes := make(map[string]struct{}, len(sr.Overrides))
+
+	for i, ov := range sr.Overrides {
+		prefix := fmt.Sprintf("telemetry.slow_request.overrides[%d]", i)
+
+		switch {
+		case ov.Path == "" && ov.Route == "":
+			errs = append(errs, prefix+": exactly one of path, route is required")
+		case ov.Path != "" && ov.Route != "":
+			errs = append(errs, prefix+": exactly one of path, route is required, not both")
+		case ov.Path != "":
+			if _, dup := seenPaths[ov.Path]; dup {
+				errs = append(errs, fmt.Sprintf("%s: duplicate path %q", prefix, ov.Path))
+			}
+			seenPaths[ov.Path] = struct{}{}
+		default:
+			if _, dup := seenRoutes[ov.Route]; dup {
+				errs = append(errs, fmt.Sprintf("%s: duplicate route %q", prefix, ov.Route))
+			}
+			seenRoutes[ov.Route] = struct{}{}
+		}
+
+		if ov.Threshold == "" {
+			errs = append(errs, prefix+".threshold: is required")
+			continue
+		}
+		if _, err := parsePositiveDuration(ov.Threshold); err != nil {
+			errs = append(errs, fmt.Sprintf("%s.threshold: %s", prefix, err.Error()))
+		}
+	}
+
+	return errs
+}
+
+// parsePositiveDuration parses a Go duration string and rejects values that are
+// not strictly positive. The error text is reused verbatim in validation
+// messages, so it carries the offending value.
+func parsePositiveDuration(s string) (time.Duration, error) {
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, fmt.Errorf("invalid duration %q", s)
+	}
+	if d <= 0 {
+		return 0, fmt.Errorf("must be > 0, got %q", s)
+	}
+	return d, nil
 }
 
 // validateObservability validates observability configuration and returns a slice of error strings.

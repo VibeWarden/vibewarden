@@ -135,7 +135,8 @@ func buildProxyConfig(cfg *config.Config, extraHandlers []ports.CaddyHandler) *p
 			Enabled: cfg.Admin.Enabled,
 			Token:   cfg.Admin.Token,
 		},
-		BodySize: buildBodySizeConfig(cfg),
+		BodySize:    buildBodySizeConfig(cfg),
+		SlowRequest: config.BuildSlowRequestPortsConfig(cfg, nil),
 		IPFilter: ports.IPFilterConfig{
 			Enabled:           cfg.IPFilter.Enabled,
 			Mode:              cfg.IPFilter.Mode,

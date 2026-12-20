@@ -29,12 +29,19 @@ func TestBuildProxyConfig_MaxHeaderBytes(t *testing.T) {
 
 // buildTestRuntimeServices calls buildRuntimeServices with a discard logger and
 // an empty plugin registry.
+func buildTestRuntimeServices(t *testing.T, cfg *config.Config) caddyadapter.RuntimeServices {
+	t.Helper()
+	return buildTestRuntimeServicesWithRegistry(t, cfg, plugins.NewRegistry(slog.New(slog.NewJSONHandler(io.Discard, nil))))
+}
+
+// buildTestRuntimeServicesWithRegistry calls buildRuntimeServices with a discard
+// logger and a caller-supplied plugin registry.
 //
 // os.Stdout is redirected for the duration of the call because
 // buildRuntimeServices builds the audit logger over os.Stdout and captures it at
 // construction time; without the redirect the wrong-token attempts below would
 // print audit JSON into the test output.
-func buildTestRuntimeServices(t *testing.T, cfg *config.Config) caddyadapter.RuntimeServices {
+func buildTestRuntimeServicesWithRegistry(t *testing.T, cfg *config.Config, registry *plugins.Registry) caddyadapter.RuntimeServices {
 	t.Helper()
 
 	devNull, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
@@ -48,7 +55,7 @@ func buildTestRuntimeServices(t *testing.T, cfg *config.Config) caddyadapter.Run
 	defer func() { os.Stdout = realStdout }()
 
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	return buildRuntimeServices(logger, nil, plugins.NewRegistry(logger), nil, "test", cfg)
+	return buildRuntimeServices(logger, nil, registry, nil, "test", cfg)
 }
 
 // TestBuildRuntimeServices_WiresAdminLockoutGuard pins the composition-root

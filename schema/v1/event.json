@@ -720,6 +720,25 @@
       "if": {
         "properties": {
           "event_type": {
+            "const": "request.slow"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "properties": {
+          "payload": {
+            "$ref": "#/$defs/payload_request_slow"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
             "const": "upstream.timeout"
           }
         },
@@ -1924,6 +1943,51 @@
             "type": "string"
           },
           "description": "List of findings from the health check. Empty array when healthy."
+        }
+      }
+    },
+    "payload_request_slow": {
+      "description": "Payload for request.slow \u2014 emitted when a request takes longer than the configured telemetry.slow_request threshold. Covers both inbound requests and egress calls; scope distinguishes them. All six keys are always present: under the v1 freeze a required set is locked and a new optional field needs a v2 bump, so the inapplicable one of path/route carries an empty string. request_id and trace_id ride in the envelope, not here.",
+      "type": "object",
+      "required": [
+        "scope",
+        "method",
+        "path",
+        "route",
+        "duration_seconds",
+        "threshold_seconds"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "scope": {
+          "type": "string",
+          "enum": [
+            "inbound",
+            "egress"
+          ],
+          "description": "Which side of the sidecar produced the observation: 'inbound' for a client request proxied to the wrapped application, 'egress' for an outbound call through the egress proxy."
+        },
+        "method": {
+          "type": "string",
+          "description": "HTTP method of the slow request."
+        },
+        "path": {
+          "type": "string",
+          "description": "URL path of the slow inbound request. Empty string when scope is 'egress'."
+        },
+        "route": {
+          "type": "string",
+          "description": "Egress route name of the slow outbound call, or 'unmatched' when no route matched. Empty string when scope is 'inbound'."
+        },
+        "duration_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Measured round-trip duration in seconds."
+        },
+        "threshold_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Resolved threshold that was exceeded, in seconds. This is the per-path or per-route override when one matched, otherwise the global threshold."
         }
       }
     },
