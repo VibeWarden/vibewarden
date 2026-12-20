@@ -61,6 +61,15 @@ type RuntimeServices struct {
 	// did before the lockout existed.
 	AdminLockoutGuard ports.AuthLockoutGuard
 
+	// MetricsCollector records counters from inside the Caddy handler chain.
+	// It is the single documented route by which a handler reaches the metrics
+	// subsystem — Caddy modules are provisioned independently of the plugin
+	// registry, so they cannot pull the collector themselves.
+	//
+	// Nil-safe: handlers must check and skip the metric when it is nil, which
+	// is what happens whenever the metrics plugin is disabled.
+	MetricsCollector ports.MetricsCollector
+
 	// APIKeyValidator validates API keys presented in the X-API-Key header (or
 	// a configured alternative). Required by APIKeyHandler — the handler
 	// operates in fail-closed mode when nil (every request gets HTTP 500).

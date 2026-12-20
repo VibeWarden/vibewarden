@@ -270,6 +270,23 @@ var eventTypeRegistry = map[string]EventTypeInfo{
 		},
 	},
 
+	"request.slow": {
+		Description: "Emitted when a request takes longer than the configured telemetry.slow_request threshold. Covers inbound requests and egress calls alike; the scope field distinguishes them. Observation only — nothing is blocked or retried.",
+		Fields: []FieldInfo{
+			{Name: "actor", Type: "Actor", Description: "Always the internal system (type: system)."},
+			{Name: "resource", Type: "Resource", Description: "HTTP endpoint (method + path) for scope \"inbound\", egress route (method + route name) for scope \"egress\"."},
+			{Name: "request_id", Type: "string", Description: "Value of the X-Request-ID header. May be empty; inbound only."},
+			{Name: "trace_id", Type: "string", Description: "W3C trace-id. May be empty."},
+			{Name: "triggered_by", Type: "string", Description: "\"slow_request_handler\" for inbound, \"egress_proxy\" for egress."},
+			{Name: "scope", Type: "string", Description: "\"inbound\" for a proxied client request, \"egress\" for an outbound call."},
+			{Name: "method", Type: "string", Description: "HTTP method of the slow request."},
+			{Name: "path", Type: "string", Description: "URL path of the slow inbound request. Empty string when scope is \"egress\"."},
+			{Name: "route", Type: "string", Description: "Egress route name, or \"unmatched\". Empty string when scope is \"inbound\"."},
+			{Name: "duration_seconds", Type: "float64", Description: "Measured round-trip duration in seconds."},
+			{Name: "threshold_seconds", Type: "float64", Description: "Resolved threshold that was exceeded, in seconds — the matching per-path or per-route override, otherwise the global threshold."},
+		},
+	},
+
 	// -----------------------------------------------------------------------
 	// tls
 	// -----------------------------------------------------------------------

@@ -1395,6 +1395,7 @@ to prevent high-cardinality labels:
 | `vibewarden_rate_limit_hits_total` | Counter | `limit_type` | Number of rate limit triggers |
 | `vibewarden_auth_decisions_total` | Counter | `decision` | Auth allow / block decisions |
 | `vibewarden_upstream_errors_total` | Counter | — | Upstream connection failures |
+| `vibewarden_slow_requests_total` | Counter | `scope`, `target`, `method` | Requests over the `telemetry.slow_request` threshold. `scope` = `inbound`/`egress`; `target` = path pattern (inbound) or route name (egress). Paired with the `request.slow` event. |
 | `vibewarden_active_connections` | Gauge | — | Currently active connections |
 | `vibewarden_event_log_drops_total` | Counter | `middleware`, `reason` | Audit/event-log writes that failed silently; use to alert on log-pipeline degradation. |
 

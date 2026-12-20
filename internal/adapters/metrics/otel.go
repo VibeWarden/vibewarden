@@ -30,6 +30,7 @@ type OTelAdapter struct {
 	egressRequestsTotal       ports.Int64Counter
 	egressDuration            ports.Float64Histogram
 	egressErrorsTotal         ports.Int64Counter
+	slowRequests              ports.Int64Counter
 	tlsCertExpirySeconds      ports.Int64UpDownCounter
 	eventLogDrops             ports.Int64Counter
 	currentConns              atomic.Int64
@@ -149,6 +150,13 @@ func NewOTelAdapter(provider ports.OTelProvider, pathPatterns []string) (*OTelAd
 		return nil, err
 	}
 
+	slowRequests, err := meter.Int64Counter("vibewarden_slow_requests_total",
+		ports.WithDescription("Total number of requests whose duration exceeded the configured slow-request threshold."),
+	)
+	if err != nil {
+		return nil, err
+	}
+
 	tlsCertExpirySeconds, err := meter.Int64UpDownCounter("vibewarden_tls_cert_expiry_seconds",
 		ports.WithDescription("Seconds until the monitored TLS certificate expires. Negative when already expired."),
 		ports.WithUnit("s"),
@@ -179,6 +187,7 @@ func NewOTelAdapter(provider ports.OTelProvider, pathPatterns []string) (*OTelAd
 		egressRequestsTotal:  egressRequestsTotal,
 		egressDuration:       egressDuration,
 		egressErrorsTotal:    egressErrorsTotal,
+		slowRequests:         slowRequests,
 		tlsCertExpirySeconds: tlsCertExpirySeconds,
 		eventLogDrops:        eventLogDrops,
 		pathMatcher:          NewPathMatcher(pathPatterns),
@@ -313,6 +322,18 @@ func (a *OTelAdapter) ObserveEgressDuration(route, method string, duration time.
 func (a *OTelAdapter) IncEgressErrorTotal(route string) {
 	a.egressErrorsTotal.Add(context.Background(), 1,
 		ports.Attribute{Key: "route", Value: route},
+	)
+}
+
+// IncSlowRequest implements ports.MetricsCollector.
+// The target attribute is already normalised by the caller (the path pattern
+// for inbound, the route name for egress), exactly as IncRequestTotal receives
+// an already-normalised pathPattern.
+func (a *OTelAdapter) IncSlowRequest(scope, target, method string) {
+	a.slowRequests.Add(context.Background(), 1,
+		ports.Attribute{Key: "scope", Value: scope},
+		ports.Attribute{Key: "target", Value: target},
+		ports.Attribute{Key: "method", Value: method},
 	)
 }
 

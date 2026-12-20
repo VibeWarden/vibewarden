@@ -202,11 +202,15 @@ func runServe(ctx context.Context, opts serveOptions, extraPlugins ...plugins.Pl
 	// therefore Provision). See ADR-092.
 	caddyadapter.SetRuntimeServices(buildRuntimeServices(logger, eventLogger, registry, healthChecker, opts.version, cfg))
 
-	// Wire the metrics collector into the TLS cert expiry monitor so that
-	// the vibewarden_tls_cert_expiry_seconds gauge is populated. This must
-	// happen after InitAll (metrics provider is ready) and before StartAll
-	// (monitor background goroutine launches on Start).
-	wireTLSMetricsCollector(registry)
+	// Wire the metrics collector into the TLS cert expiry monitor and the
+	// egress proxy, so that vibewarden_tls_cert_expiry_seconds and the
+	// vibewarden_egress_* series are populated. This must happen after InitAll
+	// (metrics provider is ready, egress proxy built) and before StartAll
+	// (their background goroutines launch on Start).
+	//
+	// Caddy handlers get the collector through RuntimeServices above instead —
+	// SetRuntimeServices runs first, so it cannot be attached here.
+	wireMetricsCollector(registry)
 
 	// Start all plugins (background servers, etc.).
 	if err := registry.StartAll(ctx); err != nil {

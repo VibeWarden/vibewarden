@@ -32,12 +32,16 @@ func validateBuildInput(cfg *ports.ProxyConfig) error {
 // buildCatchAllHandlers assembles the full middleware chain for the catch-all
 // proxy route. The chain order is fixed:
 //
-//	StripUserHeaders → ResponseHeaders → AdminAuth →
+//	StripUserHeaders → SlowRequest → ResponseHeaders → AdminAuth →
 //	[ExtraHandlers from plugins, sorted by Priority] →
 //	BodySize → RateLimit → CircuitBreaker → Retry → Timeout → Compression → ReverseProxy
 //
 // The header strip handler is always first so that spoofed X-User-* headers
 // sent by clients are removed before any other handler (including auth) runs.
+//
+// The slow-request handler is second so that the span it measures covers every
+// handler below it and the reverse proxy — the full round trip the user cares
+// about. It is omitted entirely when detection is disabled.
 //
 // Security headers are NOT part of this chain: they are emitted as a global
 // first route by buildSecurityHeadersRoute so that VibeWarden's own routes
@@ -51,6 +55,14 @@ func buildCatchAllHandlers(cfg *ports.ProxyConfig) ([]map[string]any, error) {
 	}
 
 	handlers := []map[string]any{buildUserHeaderStripHandler()}
+
+	slowHandler, err := buildSlowRequestHandlerJSON(cfg.SlowRequest)
+	if err != nil {
+		return nil, fmt.Errorf("building slow request handler config: %w", err)
+	}
+	if slowHandler != nil {
+		handlers = append(handlers, slowHandler)
+	}
 
 	if cfg.ResponseHeaders.Enabled {
 		handlers = append(handlers, buildResponseHeadersHandlerJSON(cfg.ResponseHeaders))

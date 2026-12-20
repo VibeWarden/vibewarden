@@ -18,6 +18,7 @@ import (
 
 	domainegress "github.com/vibewarden/vibewarden/internal/domain/egress"
 	"github.com/vibewarden/vibewarden/internal/domain/events"
+	"github.com/vibewarden/vibewarden/internal/domain/latency"
 	"github.com/vibewarden/vibewarden/internal/middleware"
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
@@ -169,6 +170,11 @@ type ProxyConfig struct {
 	// forwarded to the upstream. Build this slice with
 	// middleware.BuildPromptInjectionRoutes in the plugin init path.
 	PromptInjectionRoutes []middleware.PromptInjectionRouteConfig
+
+	// SlowRequest resolves the slow-request threshold for each egress route.
+	// The zero value never reports a call as slow, which is what a disabled
+	// telemetry.slow_request block degrades to.
+	SlowRequest latency.Thresholds
 }
 
 // Proxy is an HTTP server that listens on a dedicated localhost port and
@@ -195,6 +201,18 @@ type Proxy struct {
 // secretInjector returns the configured SecretInjector or nil.
 func (p *Proxy) secretInjector() ports.SecretInjector {
 	return p.cfg.SecretInjector
+}
+
+// SetMetrics injects the metrics collector after construction.
+//
+// It exists because the collector only comes into being once the metrics plugin
+// has been initialised, while the Proxy is built during the egress plugin's own
+// Init. It must be called before Start: the goroutine Start launches establishes
+// the happens-before edge for the write. Calling it after Start is a data race.
+//
+// Passing nil disables egress metrics, which is the pre-call state.
+func (p *Proxy) SetMetrics(mc ports.MetricsCollector) {
+	p.cfg.Metrics = mc
 }
 
 // NewProxy creates a new Proxy from the given configuration, resolver, HTTP

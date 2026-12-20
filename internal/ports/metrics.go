@@ -83,11 +83,37 @@ type MetricsCollector interface {
 	//   - route: the matched egress route name, or "unmatched" when no route matched
 	IncEgressErrorTotal(route string)
 
+	// IncSlowRequest increments the vibewarden_slow_requests_total counter.
+	// It is called once per request whose measured duration exceeded the
+	// configured telemetry.slow_request threshold.
+	// Parameters:
+	//   - scope: "inbound" for a proxied client request, "egress" for an
+	//     outbound call made through the egress proxy
+	//   - target: the normalised path pattern for inbound ("/users/:id"), or
+	//     the egress route name ("openai", or "unmatched" when no route matched)
+	//   - method: HTTP method
+	IncSlowRequest(scope, target, method string)
+
 	// SetTLSCertExpirySeconds sets the vibewarden_tls_cert_expiry_seconds gauge
 	// to the number of seconds until the monitored TLS certificate expires.
 	// A negative value indicates the certificate has already expired.
 	// The domain label identifies which certificate is being reported.
 	SetTLSCertExpirySeconds(domain string, seconds float64)
+}
+
+// MetricsCollectorWithPathNormalizer extends MetricsCollector with the URL path
+// normalisation used to keep path labels low-cardinality.
+//
+// Callers that need a normalised path label type-assert a MetricsCollector to
+// this interface and fall back to "other" (the same value NormalizePath returns
+// for an unmatched path) when the assertion fails. This keeps every path label
+// on every metric resolved by one shared pattern set.
+type MetricsCollectorWithPathNormalizer interface {
+	MetricsCollector
+
+	// NormalizePath returns the configured pattern matching path
+	// (e.g. "/users/:id"), or "other" when no pattern matches.
+	NormalizePath(path string) string
 }
 
 // MetricsConfig holds configuration for the metrics subsystem.

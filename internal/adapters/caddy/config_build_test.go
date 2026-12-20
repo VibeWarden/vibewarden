@@ -81,6 +81,56 @@ func TestBuildCatchAllHandlers_FullChainOrder(t *testing.T) {
 	}
 }
 
+// TestBuildCatchAllHandlers_SlowRequestPlacement pins the slow-request handler
+// to index 1, immediately after the header strip. Anything further down would
+// leave part of the chain outside the measured span.
+//
+// This is a structural check only: slow_request_integration_test.go proves the
+// handler is actually reached and actually increments the counter.
+func TestBuildCatchAllHandlers_SlowRequestPlacement(t *testing.T) {
+	cfg := &ports.ProxyConfig{
+		ListenAddr:   "127.0.0.1:8080",
+		UpstreamAddr: "127.0.0.1:3000",
+		SlowRequest: ports.SlowRequestConfig{
+			Enabled:   true,
+			Threshold: 5 * time.Second,
+		},
+	}
+
+	handlers, err := buildCatchAllHandlers(cfg)
+	if err != nil {
+		t.Fatalf("buildCatchAllHandlers() unexpected error: %v", err)
+	}
+	if len(handlers) < 2 {
+		t.Fatalf("handlers = %v, want at least 2", handlers)
+	}
+	if handlers[1]["handler"] != "vibewarden_slow_request" {
+		t.Errorf("handlers[1].handler = %q, want vibewarden_slow_request", handlers[1]["handler"])
+	}
+	if handlers[len(handlers)-1]["handler"] != "reverse_proxy" {
+		t.Errorf("last: want reverse_proxy, got %q", handlers[len(handlers)-1]["handler"])
+	}
+}
+
+// TestBuildCatchAllHandlers_SlowRequestOmittedWhenDisabled verifies that a
+// disabled block keeps the timing code out of the request path entirely.
+func TestBuildCatchAllHandlers_SlowRequestOmittedWhenDisabled(t *testing.T) {
+	cfg := &ports.ProxyConfig{
+		ListenAddr:   "127.0.0.1:8080",
+		UpstreamAddr: "127.0.0.1:3000",
+	}
+
+	handlers, err := buildCatchAllHandlers(cfg)
+	if err != nil {
+		t.Fatalf("buildCatchAllHandlers() unexpected error: %v", err)
+	}
+	for i, h := range handlers {
+		if h["handler"] == "vibewarden_slow_request" {
+			t.Errorf("handlers[%d] is vibewarden_slow_request, want it omitted when disabled", i)
+		}
+	}
+}
+
 // TestBuildUserHeaderStripHandler_WildcardPattern verifies that
 // buildUserHeaderStripHandler emits a single Caddy suffix-wildcard delete pattern
 // ("x-user-*") so that ALL X-User-* headers are stripped, including

@@ -113,6 +113,7 @@ the DEMOTE and TOMBSTONE buckets, not to the KEEP banner set above.
 | [118](adr-118-websocket-upgrade-transparency.md) | Upgrade-transparency invariant for the Caddy handler chain — `resilience.timeout` and `resilience.retry` must not touch an upgrade request; kratos-mode auth answers an upgrade with 401 | #1521 | Resolves the three PM open questions on #1521; records that Caddy 2.11.9 hijacks via `http.ResponseController`, so #1526's `Unwrap()` additions transitively fixed `Hijack()` for every wrapper that got one |
 | [119](adr-119-openbao-2-7-pebbledb-storage.md) | Lift the OpenBao 2.5.x hold — 2.7.4, `pebbledb` storage, and a one-shot `openbao-init` migration service | #1655 | Records that 2.7.0 *removed* the `file` backend (not merely deprecated it) and that 2.5.5 already ran the server as uid 100; `file` survives only as a `bao operator migrate` source and goes in 2.8.0 |
 | [120](adr-120-postgres-19-upgrade-path.md) | Lift the Postgres 17 pin — `postgres:19-alpine`, a one-shot logical dump/restore upgrade path, and the upstream `/var/lib/postgresql` mount shape | #1656 | Supersedes ADR-113 §2. Records that PG18+ images moved `PGDATA` to `/var/lib/postgresql/<major>/docker`, that the resulting failure is upstream's explained `docker_error_old_databases` exit rather than a catalog crashloop, and that Kratos v26.2.0 applies all 338 migrations on PG19 although its CI matrix pins 18 |
+| [121](adr-121-slow-request-detection.md) | Slow-request detection — `request.slow` event, `vibewarden_slow_requests_total`, and the first live metric in the Caddy chain | — | Resolves the four PM open questions on #483. Records that `middleware.MetricsMiddleware` was never wired into the Caddy chain and that `RuntimeServices` had no `MetricsCollector`, so every inbound, timeout, retry, WAF and egress metric was a silent no-op; establishes `RuntimeServices.MetricsCollector` as the single route for handler counters |
 | [497](adr-497-graceful-shutdown-connection-draining.md) | Graceful Shutdown / Connection Draining | — | Removed 2026-05-04 — see tombstone (anomalous number, paste of issue #497) |
 
 ## Numbering
@@ -126,7 +127,8 @@ never written. ADR-076 references it (`(ADR-074, internal/adapters/builtin/store
 context only. The decision is inlined in `internal/adapters/builtin/store.go` code comments.
 
 **ADR-497 anomaly**: Number 497 is almost certainly a mis-paste of issue #497. The file
-was tombstoned in the 2026-05-03 audit. Sequential numbering resumes at 104.
+was tombstoned in the 2026-05-03 audit. Sequential numbering resumes at 104. ADR-497 is
+listed last in the index above so the sequential rows stay contiguous.
 
 **ADR-104 double-assignment**: number 104 was first assigned to the MPL-2.0 license
 waiver when #1292 was closed, but that file was never committed. The empty slot was

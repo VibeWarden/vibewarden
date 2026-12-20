@@ -445,6 +445,64 @@ func TestSchemaRequestBlocked(t *testing.T) {
 	}
 }
 
+// --- request.slow ---
+
+func TestSchemaRequestSlow(t *testing.T) {
+	tests := []struct {
+		name      string
+		params    events.SlowRequestParams
+		wantPath  string
+		wantRoute string
+	}{
+		{
+			name: "inbound",
+			params: events.SlowRequestParams{
+				Scope:            events.SlowScopeInbound,
+				Method:           "GET",
+				Path:             "/api/export",
+				DurationSeconds:  7.412,
+				ThresholdSeconds: 5,
+				RequestID:        "req-123",
+				TraceID:          "4bf92f3577b34da6a3ce929d0e0e4736",
+			},
+			wantPath:  "/api/export",
+			wantRoute: "",
+		},
+		{
+			name: "egress",
+			params: events.SlowRequestParams{
+				Scope:            events.SlowScopeEgress,
+				Method:           "POST",
+				Route:            "openai",
+				DurationSeconds:  62.1,
+				ThresholdSeconds: 60,
+				TraceID:          "4bf92f3577b34da6a3ce929d0e0e4736",
+			},
+			wantPath:  "",
+			wantRoute: "openai",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			je := marshalEvent(t, events.NewRequestSlow(tt.params))
+
+			assertBaseFields(t, je, "request.slow")
+			requireString(t, je.Payload, "scope", tt.params.Scope)
+			requireString(t, je.Payload, "method", tt.params.Method)
+			requireString(t, je.Payload, "path", tt.wantPath)
+			requireString(t, je.Payload, "route", tt.wantRoute)
+			requireNumber(t, je.Payload, "duration_seconds")
+			requireNumber(t, je.Payload, "threshold_seconds")
+
+			// request_id and trace_id ride in the envelope; payload
+			// additionalProperties is false, so they must not be duplicated.
+			requireAbsent(t, je.Payload, "request_id")
+			requireAbsent(t, je.Payload, "trace_id")
+		})
+	}
+}
+
 // --- tls.certificate_issued ---
 
 func TestSchemaTLSCertificateIssued(t *testing.T) {

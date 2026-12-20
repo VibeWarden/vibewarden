@@ -81,6 +81,7 @@ func (f *fakeMonitorMetrics) IncWAFDetection(_, _ string)                       
 func (f *fakeMonitorMetrics) IncEgressRequestTotal(_, _, _ string)                         {}
 func (f *fakeMonitorMetrics) ObserveEgressDuration(_, _ string, _ time.Duration)           {}
 func (f *fakeMonitorMetrics) IncEgressErrorTotal(_ string)                                 {}
+func (f *fakeMonitorMetrics) IncSlowRequest(_, _, _ string)                                {}
 
 // Compile-time assertion: fakeMonitorMetrics implements ports.MetricsCollector.
 var _ ports.MetricsCollector = (*fakeMonitorMetrics)(nil)
