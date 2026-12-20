@@ -616,6 +616,10 @@ What each step does:
     VIBEWARDEN_PG_WAIT_SECONDS=300 docker compose up -d
     ```
 
+    Accepted values are whole seconds from `0` to `999999`, written without
+    leading zeros (`300`, not `0300`). Anything else is refused before the
+    restore starts, with nothing written.
+
     If it does time out, nothing is lost: your pre-upgrade data is still in
     `kratos-db-data`, the export is still in `kratos-db-dump`, and bringing the
     stack up again retries the restore. Check `docker compose logs kratos-db`
@@ -674,6 +678,7 @@ Other things the upgrade refuses to do, each with the reason printed:
 | `standard_conforming_strings` is off | PostgreSQL 19 refuses to load a pre-19 dump taken with it off, so the export stops before producing one you could not restore. |
 | The new database already holds tables | Restoring over live data is the only irreversible step in this flow, so it is refused rather than guessed at. |
 | The new server did not accept connections in time | `kratos-db-import` waits `VIBEWARDEN_PG_WAIT_SECONDS` (default 120) for the new cluster and then exits 1 without writing anything, rather than failing mid-restore. Read `docker compose logs kratos-db` for the real cause; if the host is simply slow, `VIBEWARDEN_PG_WAIT_SECONDS=300 docker compose up -d` raises the bound (the generated compose file passes the variable through to the import container). |
+| `VIBEWARDEN_PG_WAIT_SECONDS` is not a plain whole number | The wait must be whole seconds from `0` to `999999` with no leading zeros (`300`, not `0300`): the container shell reads a leading zero as octal, so `010` would mean 10 seconds to you and 8 to the script. Checked before the restore starts, so nothing is written. |
 
 The dev stack in the VibeWarden repo itself (`docker-compose.yml` at the repo
 root) carries none of this: its data is disposable. If a pre-existing
