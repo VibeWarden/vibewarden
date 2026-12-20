@@ -18,7 +18,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/vibewarden/vibewarden.git",
+    "url": "git+https://github.com/VibeWarden/vibewarden.git",
     "directory": "npm"
   },
   "license": "Apache-2.0",
