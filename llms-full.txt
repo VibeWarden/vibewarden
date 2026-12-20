@@ -2175,6 +2175,9 @@ in the current project to stamp fresh labels.
           through to the import container).
             vibew logs kratos-db --tail 100
             VIBEWARDEN_PG_WAIT_SECONDS=300 vibew dev
+          VIBEWARDEN_PG_WAIT_SECONDS accepts whole seconds from 0 to 999999 with
+          no leading zeros (300, not 0300 — the container shell reads a leading
+          zero as octal). Anything else is refused before the restore starts.
     - Insufficient memory (Docker Desktop needs at least 4 GB)
 
 ### Containers stuck in restart loop
