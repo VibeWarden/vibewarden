@@ -98,6 +98,11 @@ jobs:
       - name: Run golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
+          # Held at 2.15.0: 2.16.0 ships gosec 2.30.0, which resolves named
+          # permission constants and reports 20 G301/G302/G306 findings in the
+          # bundle, generate, scaffold, upgrade and template code. Each one needs a
+          # decision (tighten the mode, or annotate why it is wide) before the
+          # bump; do not silence the rules to get there.
           version: v2.15.0
 
   build-and-test:
