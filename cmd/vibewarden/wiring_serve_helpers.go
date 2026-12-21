@@ -17,6 +17,7 @@ import (
 	"github.com/vibewarden/vibewarden/internal/app/proxycfg"
 	"github.com/vibewarden/vibewarden/internal/config"
 	"github.com/vibewarden/vibewarden/internal/plugins"
+	egressplugin "github.com/vibewarden/vibewarden/internal/plugins/egress"
 	metricsplugin "github.com/vibewarden/vibewarden/internal/plugins/metrics"
 	tlsplugin "github.com/vibewarden/vibewarden/internal/plugins/tls"
 	"github.com/vibewarden/vibewarden/internal/ports"
@@ -128,8 +129,9 @@ func buildProxyConfig(cfg *config.Config, registry *plugins.Registry, version st
 			Token:      cfg.Admin.Token,
 			ConfigPath: "/_vibewarden/config/",
 		},
-		Admin:    adminCfg,
-		BodySize: buildBodySizePortsConfig(cfg),
+		Admin:       adminCfg,
+		BodySize:    buildBodySizePortsConfig(cfg),
+		SlowRequest: config.BuildSlowRequestPortsConfig(cfg, slog.Default()),
 		IPFilter: ports.IPFilterConfig{
 			Enabled:           cfg.IPFilter.Enabled,
 			Mode:              cfg.IPFilter.Mode,
@@ -287,13 +289,19 @@ func buildResiliencePortsConfig(cfg *config.Config) ports.ResilienceConfig {
 	return result
 }
 
-// wireTLSMetricsCollector injects the MetricsCollector from the metrics plugin
-// into the TLS plugin's certificate expiry monitor. It must be called after
-// InitAll (so the metrics provider is ready) and before StartAll (so the
-// monitor goroutine receives the collector before it first runs).
-func wireTLSMetricsCollector(registry *plugins.Registry) {
+// wireMetricsCollector injects the MetricsCollector from the metrics plugin
+// into the plugins that build their own long-lived consumers during Init and so
+// cannot receive it through RuntimeServices: the TLS plugin's certificate
+// expiry monitor and the egress proxy.
+//
+// It must be called after InitAll (so the metrics provider is ready and the
+// egress proxy exists) and before StartAll (so each consumer's goroutine
+// receives the collector before it first runs, which is also what establishes
+// the happens-before edge for the write).
+func wireMetricsCollector(registry *plugins.Registry) {
 	var collector ports.MetricsCollector
 	var tlsPlugin *tlsplugin.Plugin
+	var egressPlugin *egressplugin.Plugin
 
 	for _, p := range registry.Plugins() {
 		switch v := p.(type) {
@@ -301,12 +309,32 @@ func wireTLSMetricsCollector(registry *plugins.Registry) {
 			collector = v.Collector()
 		case *tlsplugin.Plugin:
 			tlsPlugin = v
+		case *egressplugin.Plugin:
+			egressPlugin = v
 		}
 	}
 
-	if tlsPlugin != nil && collector != nil {
+	if collector == nil {
+		return
+	}
+	if tlsPlugin != nil {
 		tlsPlugin.SetMetricsCollector(collector)
 	}
+	if egressPlugin != nil {
+		egressPlugin.SetMetricsCollector(collector)
+	}
+}
+
+// metricsCollectorFrom returns the metrics plugin's collector, or nil when the
+// metrics plugin is absent or disabled. Handlers reached through
+// RuntimeServices must treat a nil collector as "skip the metric".
+func metricsCollectorFrom(registry *plugins.Registry) ports.MetricsCollector {
+	for _, p := range registry.Plugins() {
+		if mp, ok := p.(*metricsplugin.Plugin); ok {
+			return mp.Collector()
+		}
+	}
+	return nil
 }
 
 // buildLogger creates an slog.Logger from the log configuration.
@@ -428,6 +456,11 @@ func buildRuntimeServices(
 		SidecarVersion:        version,
 		SuppressVersion:       suppressVersion,
 		AdminLockoutGuard:     adminLockout,
+		// The collector must be extracted here rather than bolted on after:
+		// wiring_serve.go calls SetRuntimeServices before wireMetricsCollector,
+		// and Caddy's handler lifecycle calls Provision exactly once per config
+		// load, so a later mutation would never reach the handlers.
+		MetricsCollector: metricsCollectorFrom(registry),
 	}
 
 	// Wire the API key validator when auth.mode is "api-key".

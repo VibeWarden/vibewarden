@@ -839,6 +839,16 @@ body_size, which covers the request body. Violations return 400 Bad Request.
   telemetry.logs.otlp             bool      false    Export logs via OTLP
   telemetry.traces.enabled        bool      false    Distributed tracing (needs otlp)
 
+  telemetry.slow_request.enabled    bool      true    Emit request.slow + slow-request counter
+  telemetry.slow_request.threshold  duration  5s      Global threshold, must be > 0
+  telemetry.slow_request.overrides  list      []      Per-path / per-route thresholds
+
+  Each override sets exactly one of path (inbound URL path prefix, longest
+  match wins) or route (egress route name, exact) plus threshold. Duplicate
+  paths or routes are rejected. Thresholds are validated even when enabled is
+  false. WebSocket upgrades are never timed; long-lived SSE paths need a
+  per-path override.
+
   Three export modes:
     Prometheus-only (default): pull from /_vibewarden/metrics
     OTLP-only: push to a collector, disable prometheus
@@ -857,6 +867,14 @@ body_size, which covers the request body. Violations return 400 Bad Request.
     path_patterns:
       - "/api/v1/users/:id"
       - "/api/v1/orders/:order_id"
+    slow_request:
+      enabled: true
+      threshold: "5s"
+      overrides:
+        - path: /api/export
+          threshold: "30s"
+        - route: openai
+          threshold: "60s"
 
 
 ### observability
@@ -1395,6 +1413,7 @@ to prevent high-cardinality labels:
 | `vibewarden_rate_limit_hits_total` | Counter | `limit_type` | Number of rate limit triggers |
 | `vibewarden_auth_decisions_total` | Counter | `decision` | Auth allow / block decisions |
 | `vibewarden_upstream_errors_total` | Counter | — | Upstream connection failures |
+| `vibewarden_slow_requests_total` | Counter | `scope`, `target`, `method` | Requests over the `telemetry.slow_request` threshold. `scope` = `inbound`/`egress`; `target` = path pattern (inbound) or route name (egress). Paired with the `request.slow` event. |
 | `vibewarden_active_connections` | Gauge | — | Currently active connections |
 | `vibewarden_event_log_drops_total` | Counter | `middleware`, `reason` | Audit/event-log writes that failed silently; use to alert on log-pipeline degradation. |
 
@@ -2175,6 +2194,9 @@ in the current project to stamp fresh labels.
           through to the import container).
             vibew logs kratos-db --tail 100
             VIBEWARDEN_PG_WAIT_SECONDS=300 vibew dev
+          VIBEWARDEN_PG_WAIT_SECONDS accepts whole seconds from 0 to 999999 with
+          no leading zeros (300, not 0300 — the container shell reads a leading
+          zero as octal). Anything else is refused before the restore starts.
     - Insufficient memory (Docker Desktop needs at least 4 GB)
 
 ### Containers stuck in restart loop

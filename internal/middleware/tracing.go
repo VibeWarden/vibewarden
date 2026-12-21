@@ -1,12 +1,28 @@
 package middleware
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
 
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/vibewarden/vibewarden/internal/ports"
 )
+
+// TraceIDFromContext returns the W3C trace-id of the active span on ctx, or an
+// empty string when no valid span context is present.
+//
+// Unlike CorrelationID it never falls back to a request ID and never generates
+// one: callers that populate Event.TraceID need the real trace-id or nothing,
+// so a synthetic value cannot be mistaken for a traceable request.
+func TraceIDFromContext(ctx context.Context) string {
+	if sc := trace.SpanContextFromContext(ctx); sc.IsValid() {
+		return sc.TraceID().String()
+	}
+	return ""
+}
 
 // tracingResponseWriter wraps http.ResponseWriter to capture the HTTP status code
 // written by the downstream handler.

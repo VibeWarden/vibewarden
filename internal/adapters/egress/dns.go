@@ -108,27 +108,40 @@ func NewSSRFGuard(cfg SSRFGuardConfig) (*SSRFGuard, error) {
 }
 
 // DialContext is a net.Dialer-compatible function that performs SSRF protection
-// before establishing a TCP connection. It resolves the target host, checks all
-// resolved IP addresses against the private ranges, and returns ErrSSRFBlocked
-// if any resolved address falls within a blocked range.
+// before establishing a TCP connection. It delegates the verdict to CheckAddr
+// and only dials when CheckAddr allows it, so there is exactly one
+// implementation of the decision and tests that exercise CheckAddr pin the
+// production dial path.
 //
 // This method is intended to be used as the DialContext field of an
 // http.Transport.
 func (g *SSRFGuard) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
-	host, port, err := net.SplitHostPort(addr)
-	if err != nil {
-		return nil, fmt.Errorf("egress: parsing address %q: %w", addr, err)
-	}
-
-	if g.cfg.BlockPrivate {
-		if err := g.checkHost(ctx, host); err != nil {
-			return nil, err
-		}
+	if err := g.CheckAddr(ctx, addr); err != nil {
+		return nil, err
 	}
 
 	// Proceed with the actual dial using the standard dialer.
 	d := &net.Dialer{}
-	return d.DialContext(ctx, network, net.JoinHostPort(host, port))
+	return d.DialContext(ctx, network, addr)
+}
+
+// CheckAddr returns the SSRF verdict for addr ("host:port") without opening a
+// connection. It returns an *SSRFBlockedError when the host is — or resolves
+// to — an address inside a blocked private or reserved range, and nil when a
+// dial would be allowed to proceed.
+//
+// It is the single source of the verdict: DialContext calls it before dialing.
+// Callers that only need the decision (diagnostics, tooling, tests) should use
+// CheckAddr so they do not pay for, or depend on, a real network round-trip.
+func (g *SSRFGuard) CheckAddr(ctx context.Context, addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("egress: parsing address %q: %w", addr, err)
+	}
+	if !g.cfg.BlockPrivate {
+		return nil
+	}
+	return g.checkHost(ctx, host)
 }
 
 // checkHost resolves host and verifies that none of the resolved addresses fall

@@ -349,6 +349,30 @@ func TestSchemaValidation(t *testing.T) {
 				Path:     "/api/data",
 			}),
 		},
+		// --- slow request ---
+		{
+			name: "request.slow (inbound)",
+			event: events.NewRequestSlow(events.SlowRequestParams{
+				Scope:            events.SlowScopeInbound,
+				Method:           "GET",
+				Path:             "/api/export",
+				DurationSeconds:  7.412,
+				ThresholdSeconds: 5,
+				RequestID:        "req-123",
+				TraceID:          "4bf92f3577b34da6a3ce929d0e0e4736",
+			}),
+		},
+		{
+			name: "request.slow (egress)",
+			event: events.NewRequestSlow(events.SlowRequestParams{
+				Scope:            events.SlowScopeEgress,
+				Method:           "POST",
+				Route:            "openai",
+				DurationSeconds:  62.1,
+				ThresholdSeconds: 60,
+				TraceID:          "4bf92f3577b34da6a3ce929d0e0e4736",
+			}),
+		},
 		// --- upstream ---
 		{
 			name: "upstream.timeout",
@@ -806,6 +830,7 @@ func TestSchemaCoversAllEventTypes(t *testing.T) {
 		{name: "rate_limit.store_recovered", jsonStr: base("rate_limit.store_recovered", "info", "resilience", `{}`)},
 		// request
 		{name: "request.blocked", jsonStr: base("request.blocked", "medium", "policy", `{}`)},
+		{name: "request.slow", jsonStr: base("request.slow", "medium", "network", `{}`)},
 		// tls
 		{name: "tls.certificate_issued", jsonStr: base("tls.certificate_issued", "info", "network", `{}`)},
 		{name: "tls.acme.chain_skipped", jsonStr: base("tls.acme.chain_skipped", "info", "network", `{}`)},

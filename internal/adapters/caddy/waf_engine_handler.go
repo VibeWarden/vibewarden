@@ -101,10 +101,17 @@ func (WAFEngineHandler) CaddyModule() gocaddy.ModuleInfo {
 	}
 }
 
-// Provision implements gocaddy.Provisioner. It builds the WAF rule set and
-// compiles the middleware function so that per-request processing incurs no
-// repeated allocation.
+// Provision implements gocaddy.Provisioner. It reads services from the
+// composition-root registry and forwards to ProvisionWith. Production code path.
 func (h *WAFEngineHandler) Provision(_ gocaddy.Context) error {
+	return h.ProvisionWith(currentServices())
+}
+
+// ProvisionWith initialises the handler with explicit services: it builds the
+// WAF rule set and compiles the middleware function so that per-request
+// processing incurs no repeated allocation. Tests call this directly with fake
+// services; production calls it via Provision.
+func (h *WAFEngineHandler) ProvisionWith(services RuntimeServices) error {
 	rules, err := buildEnabledRules(h.Config.Rules)
 	if err != nil {
 		return fmt.Errorf("building WAF rule set: %w", err)
@@ -134,11 +141,15 @@ func (h *WAFEngineHandler) Provision(_ gocaddy.Context) error {
 		BodyScanSkipPaths:      buildBodyScanPathRules(h.Config.BodyScan.SkipPaths),
 	}
 
-	// The Caddy handler has no access to the metrics collector or audit logger
-	// because Caddy modules are provisioned independently from the plugin
-	// registry. Pass nil for both optional dependencies; the middleware handles
-	// nil gracefully by skipping those side effects.
-	h.mw = middleware.WAFMiddleware(rs, cfg, slog.Default(), nil, nil)
+	// The metrics collector and audit logger arrive through RuntimeServices,
+	// which the composition root publishes before the first caddy.Load. Both
+	// may be nil (metrics plugin disabled, test harness); the middleware
+	// handles nil gracefully by skipping those side effects.
+	logger := services.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	h.mw = middleware.WAFMiddleware(rs, cfg, logger, services.MetricsCollector, services.AuditEventLogger)
 	return nil
 }
 

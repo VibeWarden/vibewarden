@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -2293,6 +2294,10 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 				// failure message names.
 				"-t 1",
 				"VIBEWARDEN_PG_WAIT_SECONDS must be a whole number",
+				// Leading zeros are digits but not the number they look
+				// like: busybox ash reads `010` as octal (8 seconds) and
+				// aborts on `08` with a bare arithmetic syntax error.
+				"0?*",
 			},
 		},
 	}
@@ -2354,6 +2359,88 @@ func TestGenerate_Postgres_UpgradeScriptsWritten(t *testing.T) {
 		t.Errorf("import.sh no longer probes pg_tables before restoring; the live-data guard is gone:\n%s", importData)
 	case wait > firstQuery:
 		t.Errorf("import.sh waits for the server after its first query, which is too late under set -e:\n%s", importData)
+	}
+}
+
+// waitSecondsGuardRe captures the `case "$WAIT_SECONDS" in ... esac` block that
+// import.sh validates VIBEWARDEN_PG_WAIT_SECONDS with, so the test can run the
+// real guard rather than a copy of it.
+var waitSecondsGuardRe = regexp.MustCompile(`(?s)case "\$WAIT_SECONDS" in.*?\nesac`)
+
+// TestGenerate_Postgres_ImportWaitSecondsGuard runs the generated guard under
+// /bin/sh for the values that matter. A substring assertion on the case
+// patterns cannot tell an accepting guard from a rejecting one, and the bug this
+// covers (#1659) was exactly that: `08` matched no pattern, passed the guard,
+// and then aborted the arithmetic with a bare `arithmetic syntax error`, while
+// `010` was read as octal and silently waited 8 seconds instead of 10.
+func TestGenerate_Postgres_ImportWaitSecondsGuard(t *testing.T) {
+	_, outputDir := renderComposeAndDir(t, localKratosConfig())
+
+	importData, err := os.ReadFile(filepath.Join(outputDir, "postgres", "import.sh")) // #nosec G304 -- path is built from t.TempDir()
+	if err != nil {
+		t.Fatalf("reading postgres/import.sh: %v", err)
+	}
+	guard := waitSecondsGuardRe.Find(shellCode(importData))
+	if guard == nil {
+		t.Fatalf("import.sh no longer carries a case guard on WAIT_SECONDS:\n%s", importData)
+	}
+
+	// fail() is stubbed: the real one prints a docs URL and exits 1, and only
+	// the exit status is under test here.
+	harness := "fail() { exit 1; }\nWAIT_SECONDS=\"$1\"\n" + string(guard) + "\nexit 0\n"
+
+	tests := []struct {
+		name       string
+		value      string
+		wantReject bool
+	}{
+		{"default", "120", false},
+		{"zero", "0", false},
+		{"upper bound", "999999", false},
+		{"seven digits overflows", "1000000", true},
+		{"empty", "", true},
+		{"non numeric", "abc", true},
+		{"trailing letter", "12a", true},
+		{"negative", "-1", true},
+		{"decimal", "1.5", true},
+		{"leading space", " 120", true},
+		// The three leading-zero cases from #1659.
+		{"leading zero invalid octal", "08", true},
+		{"leading zero valid octal", "010", true},
+		{"double zero", "00", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			// "--" is required: without it the shell claims "-1" as an
+			// option of its own, exits 2 before reading the script, and the
+			// negative case would score as a rejection the guard never made.
+			cmd := exec.Command("/bin/sh", "-s", "--", tt.value) // #nosec G204 -- fixed interpreter, script read from the generated bundle
+			cmd.Stdin = strings.NewReader(harness)
+			var stderr bytes.Buffer
+			cmd.Stderr = &stderr
+			runErr := cmd.Run()
+
+			var exitErr *exec.ExitError
+			if runErr != nil && !errors.As(runErr, &exitErr) {
+				t.Fatalf("running the guard for %q: %v", tt.value, runErr)
+			}
+
+			// The harness exits 0 when the guard accepts and 1 from the
+			// stubbed fail() when it rejects. Any other status comes from the
+			// shell itself, which means the guard never ran.
+			got := 0
+			if exitErr != nil {
+				got = exitErr.ExitCode()
+			}
+			want := 0
+			if tt.wantReject {
+				want = 1
+			}
+			if got != want {
+				t.Errorf("guard for %q exited %d, want %d\nstderr: %s\nguard:\n%s",
+					tt.value, got, want, stderr.String(), guard)
+			}
+		})
 	}
 }
 

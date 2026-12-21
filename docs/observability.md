@@ -179,6 +179,57 @@ to be configured.
 Logs are exported in addition to stdout JSON output — existing log collection via
 stdout remains unchanged.
 
+#### telemetry.slow_request
+
+**Type:** object
+**Default:** `{enabled: true, threshold: "5s", overrides: []}`
+
+Threshold-gated slow-request detection. When a request takes longer than the resolved
+threshold, VibeWarden emits a `request.slow` structured event (severity `medium`,
+category `network`) and increments `vibewarden_slow_requests_total`. Nothing is
+blocked, retried or altered — this is an observation only, and it is a separate signal
+from the unconditional `vibewarden_request_duration_seconds` histogram.
+
+Detection covers both inbound requests and outbound calls made through the egress
+proxy. `telemetry.enabled: false` silences it along with every other metric.
+
+```yaml
+telemetry:
+  slow_request:
+    enabled: true
+    threshold: "5s"
+    overrides:
+      - path: "/api/export"     # inbound URL path prefix, longest match wins
+        threshold: "30s"
+      - route: "openai"         # egress route name, matched exactly
+        threshold: "60s"
+```
+
+Each override entry sets **exactly one** of `path` or `route`, never both or neither.
+Duplicate paths or duplicate routes are rejected so that resolution is deterministic.
+`vibew validate` and `vibew bundle` reject an unparsable, zero or negative threshold —
+including inside a block with `enabled: false`, so a typo cannot lie dormant.
+
+**Per-route overrides are not optional in practice.** A 5s global threshold fires on
+virtually every LLM egress call, so any route talking to a model API needs its own
+threshold.
+
+**Streaming responses are reported slow when they close.** Only protocol upgrades
+(WebSocket, h2c) are excluded automatically; a response's content type is not knowable
+before the chain runs, so a long-lived `text/event-stream` endpoint on the catch-all
+route will emit `request.slow` on disconnect. Give such a path its own override:
+
+```yaml
+telemetry:
+  slow_request:
+    overrides:
+      - path: "/api/stream"
+        threshold: "24h"
+```
+
+There is no sampling: every request that crosses its threshold produces exactly one
+event. If that is too noisy, raise the global threshold or add overrides.
+
 ### Structured Event Log Export
 
 VibeWarden's structured event logs (with `schema_version`, `event_type`, `ai_summary`,
@@ -444,6 +495,7 @@ The endpoint uses the standard Prometheus text exposition format.
 | `vibewarden_rate_limit_hits_total` | Counter | `limit_type` | Number of rate limit triggers |
 | `vibewarden_auth_decisions_total` | Counter | `decision` | Auth allow / block decisions |
 | `vibewarden_upstream_errors_total` | Counter | — | Upstream connection failures |
+| `vibewarden_slow_requests_total` | Counter | `scope`, `target`, `method` | Requests whose duration exceeded the `telemetry.slow_request` threshold. `scope` = `inbound` or `egress`. `target` = the normalized path pattern for `inbound`, the route name (or `unmatched`) for `egress` — filter on `scope` before comparing `target` values. The threshold itself is deliberately not a label: it is config, and per-path overrides plus hot reload would churn series. |
 | `vibewarden_active_connections` | Gauge | — | Currently active connections |
 | `vibewarden_event_log_drops_total` | Counter | `middleware`, `reason` | Count of audit/event-log writes that failed. `middleware` = which middleware dropped (waf, auth, etc.). `reason` = short categorized error class. |
 

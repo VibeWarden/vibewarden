@@ -103,6 +103,7 @@ jobs:
           # bundle, generate, scaffold, upgrade and template code. Each one needs a
           # decision (tighten the mode, or annotate why it is wide) before the
           # bump; do not silence the rules to get there.
+          # Keep in sync with GOLANGCI_LINT_VERSION in the Makefile.
           version: v2.15.0
 
   build-and-test:
@@ -113,9 +114,12 @@ jobs:
     # isn't in the path filter still gets the full check suite. See #1173.
     if: needs.changes.outputs.code == 'true' || github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
-    # go test -race ./... alone takes ~9 min on hosted runners (#1313);
-    # 10 left no headroom and cancelled runs on main and PRs.
-    timeout-minutes: 20
+    # `go test -race ./...` used to take ~6.5 min on hosted runners because two
+    # tests waited out network timeouts and a retry budget (#1313). With those
+    # fixed the step is ~2.7 min and the whole job ~4.7 min. What is left is
+    # mostly `-race` compilation of ~90 test binaries, not test execution: the
+    # slowest package is now 12s. 10 is ~2x headroom over a warm-cache run.
+    timeout-minutes: 10
     steps:
       - name: Checkout
         uses: actions/checkout@v7

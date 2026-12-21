@@ -377,6 +377,53 @@ func (p *Proxy) recordEgressSuccess(
 			span.SetStatus(ports.SpanStatusOK, "")
 		}
 	}
+
+	p.recordSlowEgress(ctx, req, routeName, duration)
+}
+
+// recordSlowEgress emits a request.slow event and increments
+// vibewarden_slow_requests_total when a completed egress call took longer than
+// the threshold resolved for its route.
+//
+// It is a distinct event rather than a flag on egress.response: the v1 schema
+// freeze locks every payload's required set and forbids adding a field without
+// a v2 bump. A slow call therefore produces egress.response (info) and
+// request.slow (medium).
+//
+// It is deliberately not called from recordEgressError — a failed call already
+// emits egress.error at high severity, and a second medium event for the same
+// failure is noise.
+func (p *Proxy) recordSlowEgress(
+	ctx context.Context,
+	req domainegress.EgressRequest,
+	routeName string,
+	duration time.Duration,
+) {
+	v := p.cfg.SlowRequest.EvaluateRoute(routeName, duration)
+	if !v.Slow {
+		return
+	}
+
+	if p.cfg.EventLogger != nil {
+		ev := events.NewRequestSlow(events.SlowRequestParams{
+			Scope:            events.SlowScopeEgress,
+			Method:           req.Method,
+			Route:            routeName,
+			DurationSeconds:  duration.Seconds(),
+			ThresholdSeconds: v.Threshold.Seconds(),
+			TraceID:          traceIDFromContext(ctx),
+		})
+		if err := p.cfg.EventLogger.Log(ctx, ev); err != nil {
+			p.logger.ErrorContext(ctx, "egress: failed to emit request.slow event",
+				slog.String("route", routeName),
+				slog.String("error", err.Error()),
+			)
+		}
+	}
+
+	if p.cfg.Metrics != nil {
+		p.cfg.Metrics.IncSlowRequest(events.SlowScopeEgress, routeName, req.Method)
+	}
 }
 
 // buildEgressResponse strips sensitive response headers and wraps the upstream

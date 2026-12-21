@@ -332,6 +332,34 @@ func TestOTelAdapter_IncEgressErrorTotal(t *testing.T) {
 	}
 }
 
+func TestOTelAdapter_IncSlowRequest(t *testing.T) {
+	a := newOTelTestAdapter(t, nil)
+
+	a.IncSlowRequest("inbound", "/users/:id", "GET")
+	a.IncSlowRequest("egress", "openai", "POST")
+
+	body := scrapeOTelMetrics(t, a)
+
+	for _, want := range []string{
+		"vibewarden_slow_requests_total",
+		`scope="inbound"`,
+		`scope="egress"`,
+		`target="/users/:id"`,
+		`target="openai"`,
+		`method="GET"`,
+		`method="POST"`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("expected %q in output\n\nFull output:\n%s", want, body)
+		}
+	}
+
+	// threshold is config, not a label: it must never appear as one.
+	if strings.Contains(body, "threshold=") {
+		t.Errorf("vibewarden_slow_requests_total must not carry a threshold label\n\nFull output:\n%s", body)
+	}
+}
+
 func TestOTelAdapter_EgressMetrics_AllPresentAfterCalls(t *testing.T) {
 	// Verify that all three egress metric families appear in the Prometheus output
 	// after a single call to each.

@@ -51,6 +51,25 @@ var scaffoldClaimAllowlist = []string{
 	"init_docs_grep_test.go",
 }
 
+// skippedWalkDirs are directory names pruned from the walk entirely. They hold
+// build output and dependencies, never prose about vibew init — and under
+// examples/demo-app they hold multi-megabyte binaries (the compiled app, the
+// bundled image.tar) that eight case-insensitive regexes each had to scan,
+// which cost ~50s on a developer checkout (#1313).
+var skippedWalkDirs = map[string]bool{
+	".vibewarden":  true,
+	".git":         true,
+	"node_modules": true,
+	".next":        true,
+	"dist":         true,
+	"vendor":       true,
+}
+
+// maxScannedFileSize caps the size of a file the guard will read. Prose claims
+// about scaffolding live in small text files; anything larger is build output
+// that slipped past skippedWalkDirs.
+const maxScannedFileSize = 1 << 20 // 1 MiB
+
 func TestInitDocs_NoLyingScaffoldClaims(t *testing.T) {
 	// Resolve the repo root: this file is at internal/cli/cmd/; three levels up.
 	repoRoot, err := filepath.Abs(filepath.Join("..", "..", ".."))
@@ -78,6 +97,12 @@ func TestInitDocs_NoLyingScaffoldClaims(t *testing.T) {
 				return err
 			}
 			if info.IsDir() {
+				if skippedWalkDirs[info.Name()] {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if info.Size() > maxScannedFileSize {
 				return nil
 			}
 

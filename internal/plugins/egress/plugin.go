@@ -121,6 +121,7 @@ func (p *Plugin) Init(ctx context.Context) error {
 		AllowInsecure:            p.cfg.AllowInsecure,
 		EventLogger:              p.eventLogger,
 		PromptInjectionRoutes:    p.promptInjectionRoutes,
+		SlowRequest:              p.cfg.SlowRequest,
 	}
 
 	// Wire SSRF guard when private-IP blocking is enabled.
@@ -159,6 +160,20 @@ func (p *Plugin) Init(ctx context.Context) error {
 		slog.Int("prompt_injection_routes", len(piRoutes)),
 	)
 	return nil
+}
+
+// SetMetricsCollector injects the metrics collector into the egress proxy.
+//
+// It must be called after the plugin registry's InitAll (the collector does not
+// exist before the metrics plugin is initialised, and this plugin's proxy is
+// built during Init) and before StartAll (the Start goroutine establishes the
+// happens-before edge for the write). It is a no-op when the plugin is disabled
+// or the proxy was never built.
+func (p *Plugin) SetMetricsCollector(mc ports.MetricsCollector) {
+	if p.proxy == nil {
+		return
+	}
+	p.proxy.SetMetrics(mc)
 }
 
 // PromptInjectionMiddleware returns the prompt injection detection middleware

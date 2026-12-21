@@ -106,9 +106,15 @@ fi
 # Validated here, after the short-circuits, so a bad value cannot stop a fresh
 # stack. Digits only and at most six of them: anything else either aborts the
 # arithmetic below with a raw shell error or overflows into a wait with no end.
+#
+# `0?*` rejects leading zeros, which are digits but not the number they look
+# like: the arithmetic below is POSIX, so busybox ash (the alpine shell this
+# runs under) reads `010` as octal and waits 8 seconds, while `08` is not a
+# valid octal literal at all and aborts with a bare `arithmetic syntax error`
+# instead of the message here. A plain `0` is still accepted.
 case "$WAIT_SECONDS" in
-  ''|*[!0-9]*|???????*)
-    fail "VIBEWARDEN_PG_WAIT_SECONDS must be a whole number of seconds between 0 and 999999, got '$WAIT_SECONDS'. Nothing was written."
+  ''|*[!0-9]*|0?*|???????*)
+    fail "VIBEWARDEN_PG_WAIT_SECONDS must be a whole number of seconds between 0 and 999999, written without leading zeros, got '$WAIT_SECONDS'. Nothing was written."
     ;;
 esac
 

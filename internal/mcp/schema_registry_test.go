@@ -21,6 +21,7 @@ func TestEventTypeRegistryCompleteness(t *testing.T) {
 		"rate_limit.hit",
 		"rate_limit.unidentified_client",
 		"request.blocked",
+		"request.slow",
 		"tls.certificate_issued",
 		"user.created",
 		"user.deleted",
