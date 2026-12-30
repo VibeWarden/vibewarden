@@ -373,7 +373,7 @@ All database settings live under the `database:` key in `vibewarden.yaml`.
 |---|---|
 | `disable` | No TLS. Plain-text connection. Use only on localhost or trusted private networks. |
 | `require` | TLS required, but the server certificate is not verified. Protects against passive eavesdropping. |
-| `verify-ca` | TLS required; certificate must be signed by a trusted CA. Use `PGSSLROOTCERT` to point at the CA bundle. |
+| `verify-ca` | TLS required; certificate must be signed by a trusted CA. Use `PGSSLROOTCERT` to point at the CA bundle. Without one, the system CAs are used and the certificate must also match the server hostname, as with `verify-full`. |
 | `verify-full` | TLS required; certificate CN/SAN must match the server hostname. Strongest option. |
 
 ### Environment variable overrides
