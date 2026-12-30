@@ -752,6 +752,26 @@ server runs as uid 100 either way, as it always has.
 
 ---
 
+### `sslmode=verify-ca` without a CA bundle now checks the host name (v0.26.1)
+
+Only affects a `database.url` that carries `sslmode=verify-ca` with no CA bundle
+configured (`sslrootcert`, `PGSSLROOTCERT` or `~/.postgresql/root.crt`). The
+audit log connection used to accept any publicly trusted certificate there,
+whatever host it was issued for (GHSA-w722-7wvf-5whx in pgx). It now also
+requires the certificate to match the host, as `verify-full` does. If the
+connection fails after upgrading, set `PGSSLROOTCERT` to your database's CA
+bundle, or connect by the name on the certificate.
+
+---
+
+### Observability stack: Grafana 13.4.1 (v0.26.1)
+
+The generated compose file now pins `grafana/grafana:13.4.1`, which carries eight
+CVE fixes. This only affects projects running the `observability` profile.
+Regenerate to pick it up.
+
+---
+
 ### Observability stack: OTel Collector 0.167 (v0.25.0)
 
 The generated compose file now pins
