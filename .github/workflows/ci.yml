@@ -92,7 +92,7 @@ jobs:
           cache: true
 
       - name: Run golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        uses: golangci/golangci-lint-action@v10
         with:
           # Held at 2.15.0: 2.16.0 ships gosec 2.30.0, which resolves named
           # permission constants and reports 20 G301/G302/G306 findings in the
