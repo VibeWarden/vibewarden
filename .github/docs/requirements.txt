@@ -1,0 +1,6 @@
+# Toolchain for the MkDocs site, installed by ci.yml (docs-build) and docs.yml.
+# A requirements file rather than an inline `pip install`, so that Dependabot
+# and Trivy can see the pins. It lives outside docs/ because MkDocs publishes
+# every file it finds there.
+mkdocs-material==9.8.3
+pymdown-extensions==14.1

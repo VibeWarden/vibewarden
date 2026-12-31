@@ -12,6 +12,14 @@ This initial entry was written by hand to summarise the work leading up to v0.1.
 
 ## [Unreleased]
 
+### Security
+
+- **chore(deps): docs toolchain moves to `mkdocs-material` 9.8.3 and `pymdown-extensions` 14.1, and is now tracked.** The published docs ran 9.5.50 with `search.suggest` enabled, which is exactly the affected setup of GHSA-xvg9-69gf-fjrf (medium, fixed in 9.7.7): a crafted `?q=` link could run JavaScript in the `vibewarden.dev` origin. The binary, image and npm package are not affected. Nothing reported it because the pin sat in inline `pip install` lines in `ci.yml` and `docs.yml`, which neither Dependabot nor Trivy reads; both workflows now install from `.github/docs/requirements.txt`, which has its own Dependabot entry. The other three Material advisories are in the privacy plugin, which the site does not use. `pymdown-extensions` 10.21.3 -> 14.1 comes along because Material 9.8 requires >= 11.0.1 (9.5 capped it at 10.x). Its breaking changes are in extensions `mkdocs.yml` does not enable (B64, Arithmatex, BetterEm, Caret, Tilde, Mark). `mkdocs-minify-plugin` is dropped: it was installed but never enabled. Checked by source comparison: the palette form and script order that `theme-sync.js` relies on are the same in 9.5.50 and 9.8.3. The strict build ran in CI, not on the machine that prepared this. Material for MkDocs reaches end of life on 2027-05-05.
+
+### Changed
+
+- **ci: `golangci/golangci-lint-action` v9 -> v10.** The major is an internal switch to ESM; the inputs and the Node 24 runtime are unchanged. golangci-lint itself stays at 2.15.0 (#1663).
+
 ## [v0.26.1] - 2026-12-30
 
 ### Security

@@ -45,6 +45,25 @@ updates:
     labels:
       - tech-debt
 
+  # Python — MkDocs toolchain for the published docs site.
+  # The pins used to sit in inline `pip install` lines in ci.yml and docs.yml,
+  # which no scanner reads: that is how vibewarden.dev/docs stayed on a
+  # mkdocs-material with a published search XSS (GHSA-xvg9-69gf-fjrf).
+  # Grouped because mkdocs-material sets the pymdown-extensions range.
+  - package-ecosystem: pip
+    directory: /.github/docs
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "deps(docs)"
+    labels:
+      - tech-debt
+    groups:
+      mkdocs:
+        patterns:
+          - "*"
+
   # npm — Next.js example app (package.json + package-lock.json).
   # Without this entry Dependabot only raised alerts and never opened PRs for
   # examples/nextjs, which is how it drifted to 13 open advisories (#1400).
