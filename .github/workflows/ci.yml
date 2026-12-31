@@ -44,6 +44,7 @@ jobs:
             docs:
               - 'docs/**'
               - 'mkdocs.yml'
+              - '.github/docs/**'
               - '.github/workflows/ci.yml'
               - '.github/workflows/docs.yml'
 
@@ -66,12 +67,7 @@ jobs:
           python-version: "3.12"
 
       - name: Install MkDocs Material and dependencies
-        # Keep this list in sync with .github/workflows/docs.yml.
-        run: |
-          pip install \
-            mkdocs-material==9.5.* \
-            mkdocs-minify-plugin \
-            pymdown-extensions
+        run: pip install -r .github/docs/requirements.txt
 
       - name: Build docs
         run: mkdocs build --strict --site-dir _site/docs
